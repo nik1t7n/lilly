@@ -8,6 +8,7 @@ struct LillyApp: App {
         WindowGroup(id: "main") {
             ContentView()
                 .environmentObject(model)
+                .preferredColorScheme(model.appearance.colorScheme)
                 .task { await model.start() }
         }
         .defaultSize(width: 1400, height: 820)
@@ -15,6 +16,7 @@ struct LillyApp: App {
         MenuBarExtra {
             MenuBarView()
                 .environmentObject(model)
+                .preferredColorScheme(model.appearance.colorScheme)
         } label: {
             let severity = model.largestActiveSession.map(model.severity(for:)) ?? .normal
             Label("Lilly", systemImage: severity.symbol)
@@ -24,6 +26,7 @@ struct LillyApp: App {
         Settings {
             SettingsView()
                 .environmentObject(model)
+                .preferredColorScheme(model.appearance.colorScheme)
         }
     }
 }

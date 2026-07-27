@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct HandoffArtifact: Sendable {
@@ -14,6 +15,7 @@ enum HandoffPhase: String, Sendable {
     case summarizing = "Compressing context"
     case synthesizing = "Building handoff"
     case verifying = "Verifying against repository"
+    case repairing = "Repairing verified discrepancies"
     case saving = "Saving"
     case ready = "Handoff ready"
 }
@@ -24,6 +26,7 @@ actor HandoffEngine {
     private let appServer: CodexAppServer
     private let redactor = SecretRedactor()
     private let chunkCharacters = 120_000
+    private let evidenceReducer = EvidenceReducer()
 
     init(appServer: CodexAppServer) {
         self.appServer = appServer
@@ -35,7 +38,7 @@ actor HandoffEngine {
         progress: Progress? = nil
     ) async throws -> HandoffArtifact {
         await progress?(.preparing, 0, 1)
-        let units = evidenceUnits(report: report)
+        let units = evidenceReducer.reduce(report)
         let chunks = chunk(units)
         guard !chunks.isEmpty else { throw LillyError.verification("в сессии не найден смысловой контекст") }
 
@@ -43,6 +46,10 @@ actor HandoffEngine {
         for (index, chunk) in chunks.enumerated() {
             try Task.checkCancellation()
             await progress?(.summarizing, index + 1, chunks.count)
+            if let cached = try cachedSummary(chunk: chunk, sourceDigest: report.fileDigest) {
+                summaries.append(cached)
+                continue
+            }
             let thread = try await appServer.startThread(cwd: session.cwd, model: session.model, ephemeral: true)
             guard let threadID = thread["thread"]?["id"]?.stringValue else {
                 throw LillyError.invalidResponse("thread/start не вернул id временной сессии")
@@ -57,6 +64,7 @@ actor HandoffEngine {
                   let summary = try? JSONDecoder().decode(ChunkSummary.self, from: data) else {
                 throw LillyError.invalidResponse("пакет \(index + 1) не соответствует схеме")
             }
+            try saveCachedSummary(summary, chunk: chunk, sourceDigest: report.fileDigest)
             summaries.append(summary)
         }
 
@@ -72,44 +80,30 @@ actor HandoffEngine {
             readOnly: true
         )
         let sanitized = redactor.redact(rawMarkdown).text
-        let markdown = normalizeMarkdown(sanitized)
+        var markdown = normalizeMarkdown(sanitized)
         try verifyStructure(markdown)
 
         await progress?(.verifying, 1, 1)
-        try await verifyAgainstRepository(markdown: markdown, session: session)
+        var verification = try await verifyAgainstRepository(markdown: markdown, session: session)
+        if !verification.passed {
+            await progress?(.repairing, 1, 1)
+            markdown = try await repair(
+                markdown: markdown,
+                issues: verification.issues,
+                session: session
+            )
+            try verifyStructure(markdown)
+            await progress?(.verifying, 2, 2)
+            verification = try await verifyAgainstRepository(markdown: markdown, session: session)
+        }
+        guard verification.passed else {
+            throw LillyError.verification(verification.issues.joined(separator: "; "))
+        }
 
         await progress?(.saving, 1, 1)
         let artifact = try save(markdown: markdown, report: report, session: session)
         await progress?(.ready, 1, 1)
         return artifact
-    }
-
-    private func evidenceUnits(report: SessionScanReport) -> [String] {
-        let messages = report.messages.map { message in
-            """
-            kind: message
-            role: \(message.role)
-            source: \(message.source)
-            timestamp: \(message.timestamp?.ISO8601Format() ?? "unknown")
-            text:
-            \(message.text)
-            """
-        }
-        let tools = report.tools.map { tool in
-            """
-            kind: tool_evidence
-            name: \(tool.name)
-            source: \(tool.source)
-            timestamp: \(tool.timestamp?.ISO8601Format() ?? "unknown")
-            command: \(tool.command ?? "not retained")
-            cwd: \(tool.workingDirectory ?? "unknown")
-            outcome: \(tool.outcome ?? "unknown")
-            affected_files: \(tool.affectedFiles.joined(separator: ", "))
-            important_lines:
-            \(tool.importantLines.map { "- \($0)" }.joined(separator: "\n"))
-            """
-        }
-        return (messages + tools).sorted { sourceNumber($0) < sourceNumber($1) }
     }
 
     private func chunk(_ units: [String]) -> [String] {
@@ -201,7 +195,7 @@ actor HandoffEngine {
         )
     }
 
-    private func verifyAgainstRepository(markdown: String, session: CodexSession) async throws {
+    private func verifyAgainstRepository(markdown: String, session: CodexSession) async throws -> Verification {
         let thread = try await appServer.startThread(cwd: session.cwd, model: session.model, ephemeral: true)
         guard let threadID = thread["thread"]?["id"]?.stringValue else {
             throw LillyError.invalidResponse("не удалось создать проверочную сессию")
@@ -223,7 +217,49 @@ actor HandoffEngine {
               let result = try? JSONDecoder().decode(Verification.self, from: data) else {
             throw LillyError.invalidResponse("проверка репозитория вернула невалидный JSON")
         }
-        guard result.passed else { throw LillyError.verification(result.issues.joined(separator: "; ")) }
+        return result
+    }
+
+    private func repair(markdown: String, issues: [String], session: CodexSession) async throws -> String {
+        let thread = try await appServer.startThread(cwd: session.cwd, model: session.model, ephemeral: true)
+        guard let threadID = thread["thread"]?["id"]?.stringValue else {
+            throw LillyError.invalidResponse("не удалось создать сессию исправления handoff")
+        }
+        let response = try await appServer.runTurn(
+            threadID: threadID,
+            text: """
+            Исправь handoff по результатам независимой проверки. Можно читать репозиторий в \(session.cwd), но ничего не изменяй.
+            Сохрани обязательные заголовки, подтверждённый контекст и source: line_N. Удали или исправь только устаревшие и ложные утверждения, перечисленные проверкой.
+            Верни только исправленный Markdown без тройных кавычек.
+
+            РАСХОЖДЕНИЯ:
+            \(issues.map { "- \($0)" }.joined(separator: "\n"))
+
+            HANDOFF:
+            \(markdown)
+            """,
+            readOnly: true
+        )
+        return normalizeMarkdown(redactor.redact(response).text)
+    }
+
+    private func cachedSummary(chunk: String, sourceDigest: String) throws -> ChunkSummary? {
+        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(ChunkSummary.self, from: Data(contentsOf: url))
+    }
+
+    private func saveCachedSummary(_ summary: ChunkSummary, chunk: String, sourceDigest: String) throws {
+        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(summary).write(to: url, options: .atomic)
+    }
+
+    private func summaryCacheURL(chunk: String, sourceDigest: String) -> URL {
+        let hash = SHA256.hash(data: Data(chunk.utf8)).map { String(format: "%02x", $0) }.joined()
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lilly/Summaries/v\(EvidenceReducer.version)/\(sourceDigest)", isDirectory: true)
+            .appendingPathComponent("\(hash).json")
     }
 
     private func verifyStructure(_ markdown: String) throws {
@@ -277,7 +313,7 @@ actor HandoffEngine {
             sourceModifiedAt: report.sourceModifiedAt,
             sourceDigest: report.fileDigest,
             createdAt: .now,
-            algorithmVersion: 1
+            algorithmVersion: EvidenceReducer.version
         )
         try JSONEncoder.pretty.encode(manifest).write(to: manifestURL, options: .atomic)
         return .init(
@@ -287,11 +323,6 @@ actor HandoffEngine {
             sourceThreadID: session.id,
             sourceDigest: report.fileDigest
         )
-    }
-
-    private func sourceNumber(_ unit: String) -> Int {
-        guard let range = unit.range(of: #"line_\d+"#, options: .regularExpression) else { return .max }
-        return Int(unit[range].dropFirst(5)) ?? .max
     }
 
     private func unique(_ values: [String]) -> [String] {
@@ -374,6 +405,152 @@ actor HandoffEngine {
             "required": .array(properties.keys.sorted().map(JSONValue.string)),
             "properties": .object(properties)
         ])
+    }
+}
+
+struct EvidenceReducer: Sendable {
+    static let version = 2
+    private let userBudget = 240_000
+    private let assistantBudget = 120_000
+    private let toolBudget = 180_000
+
+    func reduce(_ report: SessionScanReport) -> [String] {
+        let user = report.messages
+            .filter { $0.role == "user" }
+            .map { messageCandidate($0, limit: 8_000, baseScore: 30_000) }
+        let assistant = report.messages
+            .filter { $0.role == "assistant" }
+            .map { messageCandidate($0, limit: 5_000, baseScore: 10_000) }
+
+        var latestTools: [String: Candidate] = [:]
+        for tool in report.tools {
+            let candidate = toolCandidate(tool)
+            let key = toolEntityKey(tool)
+            if candidate.sourceLine >= (latestTools[key]?.sourceLine ?? -1) {
+                latestTools[key] = candidate
+            }
+        }
+
+        return (
+            select(user, budget: userBudget)
+            + select(assistant, budget: assistantBudget)
+            + select(Array(latestTools.values), budget: toolBudget)
+        )
+        .sorted { $0.sourceLine < $1.sourceLine }
+        .map(\.text)
+    }
+
+    private func messageCandidate(
+        _ message: SessionScanReport.Message,
+        limit: Int,
+        baseScore: Int
+    ) -> Candidate {
+        let text = clipped(message.text, limit: limit)
+        let sourceLine = lineNumber(message.source)
+        let keywords = relevanceScore(text)
+        return Candidate(
+            sourceLine: sourceLine,
+            score: baseScore + keywords + min(sourceLine / 10, 20_000),
+            text: """
+            kind: message
+            role: \(message.role)
+            source: \(message.source)
+            timestamp: \(message.timestamp?.ISO8601Format() ?? "unknown")
+            text:
+            \(text)
+            """
+        )
+    }
+
+    private func toolCandidate(_ tool: SessionScanReport.ToolCard) -> Candidate {
+        let sourceLine = lineNumber(tool.source)
+        let evidence = ([tool.outcome].compactMap { $0 } + tool.importantLines).joined(separator: "\n")
+        var score = 5_000 + min(sourceLine / 10, 20_000) + relevanceScore(evidence)
+        if !tool.affectedFiles.isEmpty { score += 20_000 }
+        let lower = evidence.lowercased()
+        if lower.contains("error") || lower.contains("failed") || lower.contains("fatal") { score += 25_000 }
+        if lower.contains("passed") || lower.contains("build complete") || lower.contains("exit code: 0") { score += 12_000 }
+
+        return Candidate(
+            sourceLine: sourceLine,
+            score: score,
+            text: """
+            kind: tool_evidence
+            name: \(tool.name)
+            source: \(tool.source)
+            timestamp: \(tool.timestamp?.ISO8601Format() ?? "unknown")
+            command: \(clipped(tool.command ?? "not retained", limit: 1_200))
+            cwd: \(tool.workingDirectory ?? "unknown")
+            outcome: \(clipped(tool.outcome ?? "unknown", limit: 1_000))
+            affected_files: \(tool.affectedFiles.prefix(20).joined(separator: ", "))
+            important_lines:
+            \(clipped(tool.importantLines.prefix(16).map { "- \($0)" }.joined(separator: "\n"), limit: 2_400))
+            """
+        )
+    }
+
+    private func select(_ candidates: [Candidate], budget: Int) -> [Candidate] {
+        var remaining = budget
+        var selected: [Candidate] = []
+        for candidate in candidates.sorted(by: {
+            $0.score == $1.score ? $0.sourceLine > $1.sourceLine : $0.score > $1.score
+        }) {
+            guard remaining > 500 else { break }
+            if candidate.text.count <= remaining {
+                selected.append(candidate)
+                remaining -= candidate.text.count
+            } else {
+                selected.append(.init(
+                    sourceLine: candidate.sourceLine,
+                    score: candidate.score,
+                    text: clipped(candidate.text, limit: remaining)
+                ))
+                remaining = 0
+            }
+        }
+        return selected
+    }
+
+    private func toolEntityKey(_ tool: SessionScanReport.ToolCard) -> String {
+        if let file = tool.affectedFiles.first {
+            return "file:\(file.lowercased())"
+        }
+        let command = (tool.command ?? "")
+            .split(separator: "\n", maxSplits: 1)
+            .first
+            .map(String.init) ?? ""
+        let normalized = command
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .lowercased()
+        return "\(tool.name.lowercased())|\(tool.workingDirectory ?? "")|\(normalized.prefix(180))"
+    }
+
+    private func relevanceScore(_ text: String) -> Int {
+        let lower = text.lowercased()
+        let terms = [
+            "решен", "decision", "требован", "requirement", "огранич", "constraint",
+            "готов", "done", "implemented", "провер", "test", "passed", "failed",
+            "ошиб", "error", "risk", "риск", "block", "следующ", "next step",
+            "commit", "branch", "deploy", "production", "current state", "текущее состояние"
+        ]
+        return terms.reduce(0) { $0 + (lower.contains($1) ? 2_000 : 0) }
+    }
+
+    private func clipped(_ text: String, limit: Int) -> String {
+        guard limit > 0, text.count > limit else { return text }
+        let headCount = max(Int(Double(limit) * 0.7) - 40, 0)
+        let tailCount = max(limit - headCount - 40, 0)
+        return "\(text.prefix(headCount))\n[…deterministically omitted…]\n\(text.suffix(tailCount))"
+    }
+
+    private func lineNumber(_ source: String) -> Int {
+        Int(source.drop(while: { !$0.isNumber })) ?? 0
+    }
+
+    private struct Candidate: Sendable {
+        let sourceLine: Int
+        let score: Int
+        let text: String
     }
 }
 

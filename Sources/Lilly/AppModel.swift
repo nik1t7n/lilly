@@ -18,12 +18,17 @@ final class AppModel: ObservableObject {
     @Published var scanRecords = 0
     @Published var handoffPhase: HandoffPhase = .idle
     @Published var handoffProgress = ""
+    @Published var handoffCurrent = 0
+    @Published var handoffTotal = 0
     @Published var handoffArtifact: HandoffArtifact?
     @Published var handoffMarkdown = ""
     @Published var currentTask = ""
     @Published var rolloverPhase: RolloverPhase = .idle
     @Published var rolloverReceipt: RolloverReceipt?
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var appearance: AppAppearance {
+        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }
+    }
 
     @Published var warningMegabytes: Double {
         didSet { UserDefaults.standard.set(warningMegabytes, forKey: "warningMegabytes") }
@@ -44,6 +49,7 @@ final class AppModel: ObservableObject {
     init() {
         warningMegabytes = UserDefaults.standard.object(forKey: "warningMegabytes") as? Double ?? 100
         actionMegabytes = UserDefaults.standard.object(forKey: "actionMegabytes") as? Double ?? 150
+        appearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
     }
 
     var warningBytes: Int64 { Int64(warningMegabytes * 1_000_000) }
@@ -178,10 +184,14 @@ final class AppModel: ObservableObject {
         }
         handoffArtifact = nil
         handoffMarkdown = ""
+        handoffCurrent = 0
+        handoffTotal = 0
         do {
             let artifact = try await handoffEngine.generate(report: report, session: session) { [weak self] phase, current, total in
                 await MainActor.run {
                     self?.handoffPhase = phase
+                    self?.handoffCurrent = current
+                    self?.handoffTotal = total
                     self?.handoffProgress = total > 1 ? "\(current) of \(total)" : ""
                 }
             }

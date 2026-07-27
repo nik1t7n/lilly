@@ -37,4 +37,18 @@ final class JSONValueTests: XCTestCase {
         XCTAssertEqual(report.sourceSize, session.fileSize)
         XCTAssertFalse(report.categories.isEmpty)
     }
+
+    func testEvidenceReducerBoundsLargeRealSession() async throws {
+        let repository = SessionRepository()
+        let sessions = try await repository.load(codexHome: "/Users/nik1t7n/.codex")
+        let session = try XCTUnwrap(sessions.first { $0.title == "GSO" && ($0.fileSize ?? 0) > 100_000_000 })
+        let report = try await SessionScanner().scan(path: session.rolloutPath)
+        let evidence = EvidenceReducer().reduce(report)
+        let characters = evidence.reduce(0) { $0 + $1.count }
+
+        XCTAssertFalse(evidence.isEmpty)
+        XCTAssertLessThanOrEqual(characters, 540_000)
+        XCTAssertTrue(evidence.contains { $0.contains("kind: message") && $0.contains("role: user") })
+        XCTAssertTrue(evidence.contains { $0.contains("kind: tool_evidence") })
+    }
 }
