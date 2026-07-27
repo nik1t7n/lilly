@@ -32,11 +32,39 @@ actor HandoffEngine {
         self.appServer = appServer
     }
 
+    func restoreArtifact(sessionID: String) throws -> HandoffArtifact? {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lilly/Handoffs/\(sessionID)", isDirectory: true)
+        let markdownURL = root.appendingPathComponent("handoff.md")
+        let manifestURL = root.appendingPathComponent("manifest.json")
+        guard FileManager.default.fileExists(atPath: markdownURL.path),
+              FileManager.default.fileExists(atPath: manifestURL.path) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let manifest = try decoder.decode(Manifest.self, from: Data(contentsOf: manifestURL))
+        guard manifest.sourceThreadID == sessionID else {
+            throw LillyError.verification("saved handoff belongs to another session")
+        }
+        let markdown = try String(contentsOf: markdownURL, encoding: .utf8)
+        try verifyStructure(markdown)
+        return HandoffArtifact(
+            markdown: markdown,
+            markdownURL: markdownURL,
+            manifestURL: manifestURL,
+            sourceThreadID: sessionID,
+            sourceDigest: manifest.sourceDigest
+        )
+    }
+
     func generate(
         report: SessionScanReport,
         session: CodexSession,
+        model: String,
+        effort: String,
+        maxTokens: Int = 20_000,
         progress: Progress? = nil
     ) async throws -> HandoffArtifact {
+        let configurationKey = "\(model)-\(effort)"
         await progress?(.preparing, 0, 1)
         let units = evidenceReducer.reduce(report)
         let chunks = chunk(units)
@@ -46,11 +74,11 @@ actor HandoffEngine {
         for (index, chunk) in chunks.enumerated() {
             try Task.checkCancellation()
             await progress?(.summarizing, index + 1, chunks.count)
-            if let cached = try cachedSummary(chunk: chunk, sourceDigest: report.fileDigest) {
+            if let cached = try cachedSummary(chunk: chunk, sourceDigest: report.fileDigest, configurationKey: configurationKey) {
                 summaries.append(cached)
                 continue
             }
-            let thread = try await appServer.startThread(cwd: session.cwd, model: session.model, ephemeral: true)
+            let thread = try await appServer.startThread(cwd: session.cwd, model: model, ephemeral: true)
             guard let threadID = thread["thread"]?["id"]?.stringValue else {
                 throw LillyError.invalidResponse("thread/start не вернул id временной сессии")
             }
@@ -58,43 +86,55 @@ actor HandoffEngine {
                 threadID: threadID,
                 text: summaryPrompt(chunk: chunk, index: index, total: chunks.count),
                 readOnly: true,
-                outputSchema: Self.summarySchema
+                outputSchema: Self.summarySchema,
+                model: model,
+                effort: effort
             )
             guard let data = response.data(using: .utf8),
                   let summary = try? JSONDecoder().decode(ChunkSummary.self, from: data) else {
                 throw LillyError.invalidResponse("пакет \(index + 1) не соответствует схеме")
             }
-            try saveCachedSummary(summary, chunk: chunk, sourceDigest: report.fileDigest)
+            try saveCachedSummary(summary, chunk: chunk, sourceDigest: report.fileDigest, configurationKey: configurationKey)
             summaries.append(summary)
         }
 
         await progress?(.synthesizing, 1, 1)
-        let merged = merge(summaries)
-        let synthesisThread = try await appServer.startThread(cwd: session.cwd, model: session.model, ephemeral: true)
-        guard let synthesisThreadID = synthesisThread["thread"]?["id"]?.stringValue else {
-            throw LillyError.invalidResponse("не удалось создать сессию финального синтеза")
+        var markdown: String
+        if let cachedDraft = try cachedDraft(sourceDigest: report.fileDigest, configurationKey: configurationKey) {
+            markdown = cachedDraft
+        } else {
+            let merged = merge(summaries)
+            let synthesisThread = try await appServer.startThread(cwd: session.cwd, model: model, ephemeral: true)
+            guard let synthesisThreadID = synthesisThread["thread"]?["id"]?.stringValue else {
+                throw LillyError.invalidResponse("не удалось создать сессию финального синтеза")
+            }
+            let rawMarkdown = try await appServer.runTurn(
+                threadID: synthesisThreadID,
+                text: finalPrompt(merged: merged, session: session, maxTokens: maxTokens),
+                readOnly: true,
+                model: model,
+                effort: effort
+            )
+            markdown = normalizeMarkdown(redactor.redact(rawMarkdown).text)
+            try saveDraft(markdown, sourceDigest: report.fileDigest, configurationKey: configurationKey)
         }
-        let rawMarkdown = try await appServer.runTurn(
-            threadID: synthesisThreadID,
-            text: finalPrompt(merged: merged, session: session),
-            readOnly: true
-        )
-        let sanitized = redactor.redact(rawMarkdown).text
-        var markdown = normalizeMarkdown(sanitized)
-        try verifyStructure(markdown)
+        try verifyStructure(markdown, maxTokens: maxTokens)
 
-        await progress?(.verifying, 1, 1)
-        var verification = try await verifyAgainstRepository(markdown: markdown, session: session)
-        if !verification.passed {
-            await progress?(.repairing, 1, 1)
+        var verification = Verification(passed: false, issues: ["not verified"])
+        for attempt in 0...2 {
+            await progress?(.verifying, attempt + 1, 3)
+            verification = try await verifyAgainstRepository(markdown: markdown, session: session, model: model, effort: effort)
+            guard !verification.passed else { break }
+            guard attempt < 2 else { break }
+            await progress?(.repairing, attempt + 1, 2)
             markdown = try await repair(
                 markdown: markdown,
                 issues: verification.issues,
-                session: session
+                session: session,
+                model: model,
+                effort: effort
             )
-            try verifyStructure(markdown)
-            await progress?(.verifying, 2, 2)
-            verification = try await verifyAgainstRepository(markdown: markdown, session: session)
+            try verifyStructure(markdown, maxTokens: maxTokens)
         }
         guard verification.passed else {
             throw LillyError.verification(verification.issues.joined(separator: "; "))
@@ -143,7 +183,7 @@ actor HandoffEngine {
         """
     }
 
-    private func finalPrompt(merged: ChunkSummary, session: CodexSession) -> String {
+    private func finalPrompt(merged: ChunkSummary, session: CodexSession, maxTokens: Int) -> String {
         """
         Собери итоговый handoff для новой сессии Codex. Не вызывай инструменты и не выполняй задачу.
         Верни только Markdown, не оборачивай его в тройные кавычки.
@@ -168,7 +208,7 @@ actor HandoffEngine {
         - не скрывай противоречия и незакрытые ошибки;
         - сохрани source: line_N у критичных фактов;
         - не включай секреты;
-        - не превышай примерно 20 тысяч токенов.
+        - не превышай примерно \(maxTokens.formatted()) токенов.
 
         Исходная сессия: \(session.id)
         Проект: \(session.cwd)
@@ -195,8 +235,13 @@ actor HandoffEngine {
         )
     }
 
-    private func verifyAgainstRepository(markdown: String, session: CodexSession) async throws -> Verification {
-        let thread = try await appServer.startThread(cwd: session.cwd, model: session.model, ephemeral: true)
+    private func verifyAgainstRepository(
+        markdown: String,
+        session: CodexSession,
+        model: String,
+        effort: String
+    ) async throws -> Verification {
+        let thread = try await appServer.startThread(cwd: session.cwd, model: model, ephemeral: true)
         guard let threadID = thread["thread"]?["id"]?.stringValue else {
             throw LillyError.invalidResponse("не удалось создать проверочную сессию")
         }
@@ -211,7 +256,9 @@ actor HandoffEngine {
             \(markdown)
             """,
             readOnly: true,
-            outputSchema: Self.verificationSchema
+            outputSchema: Self.verificationSchema,
+            model: model,
+            effort: effort
         )
         guard let data = response.data(using: .utf8),
               let result = try? JSONDecoder().decode(Verification.self, from: data) else {
@@ -220,8 +267,14 @@ actor HandoffEngine {
         return result
     }
 
-    private func repair(markdown: String, issues: [String], session: CodexSession) async throws -> String {
-        let thread = try await appServer.startThread(cwd: session.cwd, model: session.model, ephemeral: true)
+    private func repair(
+        markdown: String,
+        issues: [String],
+        session: CodexSession,
+        model: String,
+        effort: String
+    ) async throws -> String {
+        let thread = try await appServer.startThread(cwd: session.cwd, model: model, ephemeral: true)
         guard let threadID = thread["thread"]?["id"]?.stringValue else {
             throw LillyError.invalidResponse("не удалось создать сессию исправления handoff")
         }
@@ -229,7 +282,9 @@ actor HandoffEngine {
             threadID: threadID,
             text: """
             Исправь handoff по результатам независимой проверки. Можно читать репозиторий в \(session.cwd), но ничего не изменяй.
-            Сохрани обязательные заголовки, подтверждённый контекст и source: line_N. Удали или исправь только устаревшие и ложные утверждения, перечисленные проверкой.
+            Каждое расхождение ниже — обязательный критерий приёмки, а не совет по стилю. Перечитай названные проверкой файлы и Git.
+            Явно внеси подтверждённое текущее состояние в подходящий раздел. Если расхождение касается продолжения работы, полностью замени «Точный следующий шаг» на фактически выполнимое действие со всеми указанными предусловиями.
+            Сохрани обязательные заголовки, остальные подтверждённые факты и source: line_N. Не выдумывай source для сведений, прочитанных напрямую из репозитория; помечай их как repository verification.
             Верни только исправленный Markdown без тройных кавычек.
 
             РАСХОЖДЕНИЯ:
@@ -238,31 +293,55 @@ actor HandoffEngine {
             HANDOFF:
             \(markdown)
             """,
-            readOnly: true
+            readOnly: true,
+            model: model,
+            effort: effort
         )
         return normalizeMarkdown(redactor.redact(response).text)
     }
 
-    private func cachedSummary(chunk: String, sourceDigest: String) throws -> ChunkSummary? {
-        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest)
+    private func cachedSummary(chunk: String, sourceDigest: String, configurationKey: String) throws -> ChunkSummary? {
+        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest, configurationKey: configurationKey)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try JSONDecoder().decode(ChunkSummary.self, from: Data(contentsOf: url))
     }
 
-    private func saveCachedSummary(_ summary: ChunkSummary, chunk: String, sourceDigest: String) throws {
-        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest)
+    private func cachedDraft(sourceDigest: String, configurationKey: String) throws -> String? {
+        let url = draftCacheURL(sourceDigest: sourceDigest, configurationKey: configurationKey)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    private func saveDraft(_ markdown: String, sourceDigest: String, configurationKey: String) throws {
+        let url = draftCacheURL(sourceDigest: sourceDigest, configurationKey: configurationKey)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try markdown.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func draftCacheURL(sourceDigest: String, configurationKey: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lilly/Summaries/v\(EvidenceReducer.version)/\(sourceDigest)/\(safePath(configurationKey))", isDirectory: true)
+            .appendingPathComponent("draft-v2.md")
+    }
+
+    private func saveCachedSummary(_ summary: ChunkSummary, chunk: String, sourceDigest: String, configurationKey: String) throws {
+        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest, configurationKey: configurationKey)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(summary).write(to: url, options: .atomic)
     }
 
-    private func summaryCacheURL(chunk: String, sourceDigest: String) -> URL {
+    private func summaryCacheURL(chunk: String, sourceDigest: String, configurationKey: String) -> URL {
         let hash = SHA256.hash(data: Data(chunk.utf8)).map { String(format: "%02x", $0) }.joined()
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Lilly/Summaries/v\(EvidenceReducer.version)/\(sourceDigest)", isDirectory: true)
+            .appendingPathComponent("Lilly/Summaries/v\(EvidenceReducer.version)/\(sourceDigest)/\(safePath(configurationKey))", isDirectory: true)
             .appendingPathComponent("\(hash).json")
     }
 
-    private func verifyStructure(_ markdown: String) throws {
+    private func safePath(_ value: String) -> String {
+        value.replacingOccurrences(of: "/", with: "-")
+    }
+
+    private func verifyStructure(_ markdown: String, maxTokens: Int = 40_000) throws {
         let headings = [
             "# Передача контекста",
             "## Текущая цель",
@@ -284,7 +363,7 @@ actor HandoffEngine {
             }
             cursor = range.upperBound
         }
-        guard markdown.utf8.count <= 200_000 else {
+        guard markdown.utf8.count <= maxTokens * 5 else {
             throw LillyError.verification("handoff превышает жёсткий лимит")
         }
         guard redactor.redact(markdown).replacements == 0 else {

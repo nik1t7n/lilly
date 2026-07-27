@@ -75,6 +75,15 @@ enum SessionScope: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum SessionSort: String, CaseIterable, Identifiable, Sendable {
+    case priority
+    case size
+    case activity
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
 struct CodexSession: Identifiable, Hashable, Sendable {
     let id: String
     let rolloutPath: String
@@ -114,6 +123,20 @@ struct AccountSummary: Sendable {
     var detail = "Connection not checked"
     var connected = false
     var rateLimitUsedPercent: Int?
+}
+
+struct CodexModelOption: Identifiable, Hashable, Sendable {
+    struct Effort: Identifiable, Hashable, Sendable {
+        let id: String
+        let description: String
+    }
+
+    let id: String
+    let displayName: String
+    let description: String
+    let isDefault: Bool
+    let defaultEffort: String
+    let efforts: [Effort]
 }
 
 enum AppConnectionState: Equatable, Sendable {

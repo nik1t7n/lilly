@@ -19,7 +19,16 @@ struct LillyApp: App {
                 .preferredColorScheme(model.appearance.colorScheme)
         } label: {
             let severity = model.largestActiveSession.map(model.severity(for:)) ?? .normal
-            Label("Lilly", systemImage: severity.symbol)
+            let title: String = if let progress = model.scanProgress {
+                "Lilly · Analysis \(Int(progress * 100))%"
+            } else if model.monitoringPaused {
+                "Lilly · Paused"
+            } else if model.errorMessage != nil {
+                "Lilly · Needs help"
+            } else {
+                "Lilly · \(model.largestActiveSession?.fileSize?.lillyFileSize ?? "Ready")"
+            }
+            Label(title, systemImage: severity.symbol)
         }
         .menuBarExtraStyle(.window)
 

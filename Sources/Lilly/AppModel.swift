@@ -5,13 +5,30 @@ import UserNotifications
 @MainActor
 final class AppModel: ObservableObject {
     @Published var sessions: [CodexSession] = []
-    @Published var selectedSessionID: String?
+    @Published var selectedSessionID: String? {
+        didSet {
+            guard selectedSessionID != oldValue else { return }
+            Task { await restoreWorkflow(for: selectedSessionID) }
+        }
+    }
     @Published var connectionState: AppConnectionState = .starting
     @Published var account = AccountSummary()
     @Published var isLoading = false
     @Published var errorMessage: String?
-    @Published var search = ""
-    @Published var scope: SessionScope = .active
+    @Published var searchInput = "" {
+        didSet { scheduleSearch() }
+    }
+    @Published private(set) var search = ""
+    @Published var scope: SessionScope = .active { didSet { currentPage = 0 } }
+    @Published var projectFilter = "" { didSet { currentPage = 0 } }
+    @Published var sessionSort: SessionSort = .priority { didSet { currentPage = 0 } }
+    @Published var currentPage = 0
+    @Published var pageSize: Int {
+        didSet {
+            currentPage = 0
+            UserDefaults.standard.set(pageSize, forKey: "pageSize")
+        }
+    }
     @Published var histories: [String: [SizeSnapshot]] = [:]
     @Published var scanReport: SessionScanReport?
     @Published var scanProgress: Double?
@@ -26,6 +43,27 @@ final class AppModel: ObservableObject {
     @Published var rolloverPhase: RolloverPhase = .idle
     @Published var rolloverReceipt: RolloverReceipt?
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var codexHomePath = "Detecting…"
+    @Published var diagnosticResult = ""
+    @Published var completedTransfers = 0
+    @Published var availableModels: [CodexModelOption] = []
+    @Published var analysisModel: String {
+        didSet { UserDefaults.standard.set(analysisModel, forKey: "analysisModel") }
+    }
+    @Published var analysisReasoningEffort: String {
+        didSet { UserDefaults.standard.set(analysisReasoningEffort, forKey: "analysisReasoningEffort") }
+    }
+    @Published var notificationsEnabled: Bool {
+        didSet { UserDefaults.standard.set(notificationsEnabled, forKey: "notificationsEnabled") }
+    }
+    @Published var monitoringPaused: Bool {
+        didSet { UserDefaults.standard.set(monitoringPaused, forKey: "monitoringPaused") }
+    }
+    @Published var handoffTokenLimit: Int {
+        didSet {
+            UserDefaults.standard.set(handoffTokenLimit, forKey: "handoffTokenLimit")
+        }
+    }
     @Published var appearance: AppAppearance {
         didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }
     }
@@ -45,18 +83,26 @@ final class AppModel: ObservableObject {
     private lazy var rollover = RolloverCoordinator(appServer: appServer)
     private var monitor: SessionFileMonitor?
     private var refreshTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
 
     init() {
         warningMegabytes = UserDefaults.standard.object(forKey: "warningMegabytes") as? Double ?? 100
         actionMegabytes = UserDefaults.standard.object(forKey: "actionMegabytes") as? Double ?? 150
         appearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
+        notificationsEnabled = UserDefaults.standard.object(forKey: "notificationsEnabled") as? Bool ?? true
+        monitoringPaused = UserDefaults.standard.bool(forKey: "monitoringPaused")
+        handoffTokenLimit = UserDefaults.standard.object(forKey: "handoffTokenLimit") as? Int ?? 20_000
+        analysisModel = UserDefaults.standard.string(forKey: "analysisModel") ?? ""
+        analysisReasoningEffort = UserDefaults.standard.string(forKey: "analysisReasoningEffort") ?? ""
+        pageSize = UserDefaults.standard.object(forKey: "pageSize") as? Int ?? 50
     }
 
     var warningBytes: Int64 { Int64(warningMegabytes * 1_000_000) }
     var actionBytes: Int64 { Int64(actionMegabytes * 1_000_000) }
 
-    var visibleSessions: [CodexSession] {
-        sessions
+    var filteredSessions: [CodexSession] {
+        let query = search.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        return sessions
             .filter { session in
                 switch scope {
                 case .active: !session.archived
@@ -66,16 +112,51 @@ final class AppModel: ObservableObject {
                 }
             }
             .filter {
-                search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
-                    || $0.cwd.localizedCaseInsensitiveContains(search)
-                    || $0.preview.localizedCaseInsensitiveContains(search)
+                projectFilter.isEmpty || $0.projectName == projectFilter
             }
-            .sorted {
-                let left = $0.severity(warningBytes: warningBytes, actionBytes: actionBytes)
-                let right = $1.severity(warningBytes: warningBytes, actionBytes: actionBytes)
+            .filter { query.isEmpty || fuzzyMatch(query, in: "\($0.title) \($0.projectName) \($0.preview)") }
+            .sorted { leftSession, rightSession in
+                switch sessionSort {
+                case .size:
+                    return (leftSession.fileSize ?? -1) > (rightSession.fileSize ?? -1)
+                case .activity:
+                    return leftSession.updatedAt > rightSession.updatedAt
+                case .priority:
+                    break
+                }
+                let left = leftSession.severity(warningBytes: warningBytes, actionBytes: actionBytes)
+                let right = rightSession.severity(warningBytes: warningBytes, actionBytes: actionBytes)
                 if left != right { return left > right }
-                return ($0.fileSize ?? -1) > ($1.fileSize ?? -1)
+                return (leftSession.fileSize ?? -1) > (rightSession.fileSize ?? -1)
             }
+    }
+
+    var visibleSessions: [CodexSession] {
+        let start = min(currentPage * pageSize, filteredSessions.count)
+        let end = min(start + pageSize, filteredSessions.count)
+        return Array(filteredSessions[start..<end])
+    }
+
+    var pageCount: Int { max(1, Int(ceil(Double(filteredSessions.count) / Double(pageSize)))) }
+    var pageRange: String {
+        guard !filteredSessions.isEmpty else { return "0 sessions" }
+        let first = currentPage * pageSize + 1
+        let last = min(first + pageSize - 1, filteredSessions.count)
+        return "\(first)–\(last) of \(filteredSessions.count.formatted())"
+    }
+    var projects: [String] { Array(Set(sessions.map(\.projectName))).sorted() }
+
+    func previousPage() { currentPage = max(0, currentPage - 1) }
+    func nextPage() { currentPage = min(pageCount - 1, currentPage + 1) }
+
+    func validateThresholds() {
+        guard warningMegabytes.isFinite, actionMegabytes.isFinite else {
+            warningMegabytes = 100
+            actionMegabytes = 150
+            return
+        }
+        warningMegabytes = max(1, min(warningMegabytes, 100_000))
+        actionMegabytes = max(warningMegabytes + 1, min(actionMegabytes, 100_000))
     }
 
     var selectedSession: CodexSession? {
@@ -92,6 +173,19 @@ final class AppModel: ObservableObject {
         sessions.filter { !$0.archived }.max { ($0.fileSize ?? -1) < ($1.fileSize ?? -1) }
     }
 
+    var totalActiveBytes: Int64 {
+        sessions.lazy.filter { !$0.archived }.compactMap(\.fileSize).reduce(0, +)
+    }
+
+    func hourlyGrowth(for session: CodexSession) -> Int64? {
+        let points = history(for: session.id)
+        guard let latest = points.last else { return nil }
+        let cutoff = latest.recordedAt.addingTimeInterval(-3_600)
+        guard let earlier = points.last(where: { $0.recordedAt <= cutoff }) ?? points.first,
+              earlier.id != latest.id else { return nil }
+        return max(0, latest.bytes - earlier.bytes)
+    }
+
     func start() async {
         guard connectionState != .connected else { return }
         isLoading = true
@@ -101,14 +195,19 @@ final class AppModel: ObservableObject {
             guard let codexHome = await appServer.codexHome else {
                 throw LillyError.invalidResponse("App Server did not return CODEX_HOME")
             }
+            codexHomePath = codexHome
             connectionState = .connected
             monitor = SessionFileMonitor { [weak self] in
                 Task { @MainActor in self?.scheduleRefresh() }
             }
-            monitor?.start(path: URL(fileURLWithPath: codexHome).appendingPathComponent("sessions").path)
+            if !monitoringPaused {
+                monitor?.start(path: URL(fileURLWithPath: codexHome).appendingPathComponent("sessions").path)
+            }
             await refresh(codexHome: codexHome)
             await refreshAccount()
-            await requestNotificationPermission()
+            try await refreshModels()
+            if notificationsEnabled { await requestNotificationPermission() }
+            await appServer.shutdown()
         } catch {
             connectionState = .unavailable(error.localizedDescription)
             errorMessage = error.localizedDescription
@@ -122,6 +221,7 @@ final class AppModel: ObservableObject {
 
     func refreshAccount() async {
         do {
+            try await appServer.start()
             let response = try await appServer.account()
             let connected = response["account"] != nil && response["account"] != .null
             var updated = AccountSummary()
@@ -134,6 +234,31 @@ final class AppModel: ObservableObject {
         } catch {
             account.detail = error.localizedDescription
         }
+    }
+
+    var selectedAnalysisModel: CodexModelOption? {
+        availableModels.first { $0.id == analysisModel }
+    }
+
+    var availableReasoningEfforts: [CodexModelOption.Effort] {
+        selectedAnalysisModel?.efforts ?? []
+    }
+
+    func selectAnalysisModel(_ id: String) {
+        analysisModel = id
+        guard let model = selectedAnalysisModel,
+              !model.efforts.contains(where: { $0.id == analysisReasoningEffort }) else { return }
+        analysisReasoningEffort = model.defaultEffort
+    }
+
+    private func refreshModels() async throws {
+        let models = try await appServer.models()
+        guard !models.isEmpty else { throw LillyError.invalidResponse("Codex returned no available models") }
+        availableModels = models
+        if !models.contains(where: { $0.id == analysisModel }) {
+            analysisModel = (models.first(where: \.isDefault) ?? models[0]).id
+        }
+        selectAnalysisModel(analysisModel)
     }
 
     func severity(for session: CodexSession) -> SessionSeverity {
@@ -154,8 +279,72 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func setMonitoringPaused(_ paused: Bool) {
+        monitoringPaused = paused
+        if paused {
+            monitor?.stop()
+        } else if codexHomePath != "Detecting…" {
+            monitor?.start(path: URL(fileURLWithPath: codexHomePath).appendingPathComponent("sessions").path)
+            Task { await refresh() }
+        }
+    }
+
+    func setCodexHome(_ path: String?) async {
+        if let path, !path.isEmpty {
+            UserDefaults.standard.set(path, forKey: "customCodexHome")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "customCodexHome")
+        }
+        monitor?.stop()
+        await appServer.shutdown()
+        connectionState = .starting
+        await start()
+    }
+
+    func runDiagnostics() async {
+        diagnosticResult = "Checking…"
+        await refreshAccount()
+        await refresh()
+        do {
+            try await refreshModels()
+        } catch {
+            diagnosticResult = "Diagnostics failed: \(error.localizedDescription)"
+            await appServer.shutdown()
+            return
+        }
+        diagnosticResult = connectionState == .connected && account.connected
+            ? "Connection, authorization, models, State DB, and session catalog are available."
+            : "Diagnostics failed: \(account.detail)"
+        await appServer.shutdown()
+    }
+
     func history(for threadID: String) -> [SizeSnapshot] {
         histories[threadID] ?? []
+    }
+
+    private func restoreWorkflow(for sessionID: String?) async {
+        scanReport = nil
+        scanProgress = nil
+        handoffArtifact = nil
+        handoffMarkdown = ""
+        currentTask = ""
+        handoffPhase = .idle
+        rolloverReceipt = nil
+        rolloverPhase = .idle
+        guard let sessionID else { return }
+        do {
+            guard let artifact = try await handoffEngine.restoreArtifact(sessionID: sessionID) else { return }
+            handoffArtifact = artifact
+            handoffMarkdown = artifact.markdown
+            currentTask = extractNextStep(from: artifact.markdown)
+            handoffPhase = .ready
+            if let receipt = try await rollover.restoreReceipt(nextTo: artifact.markdownURL) {
+                rolloverReceipt = receipt
+                rolloverPhase = .ready
+            }
+        } catch {
+            errorMessage = "Could not restore saved handoff: \(error.localizedDescription)"
+        }
     }
 
     func scan(_ session: CodexSession) async {
@@ -187,7 +376,17 @@ final class AppModel: ObservableObject {
         handoffCurrent = 0
         handoffTotal = 0
         do {
-            let artifact = try await handoffEngine.generate(report: report, session: session) { [weak self] phase, current, total in
+            try await appServer.start()
+            guard selectedAnalysisModel != nil, !analysisReasoningEffort.isEmpty else {
+                throw LillyError.verification("Select an available analysis model and reasoning effort in Settings")
+            }
+            let artifact = try await handoffEngine.generate(
+                report: report,
+                session: session,
+                model: analysisModel,
+                effort: analysisReasoningEffort,
+                maxTokens: handoffTokenLimit
+            ) { [weak self] phase, current, total in
                 await MainActor.run {
                     self?.handoffPhase = phase
                     self?.handoffCurrent = current
@@ -199,7 +398,10 @@ final class AppModel: ObservableObject {
             handoffMarkdown = artifact.markdown
             currentTask = extractNextStep(from: artifact.markdown)
             handoffPhase = .ready
+            scanReport = nil
+            await appServer.shutdown()
         } catch {
+            await appServer.shutdown()
             handoffPhase = .idle
             errorMessage = error.localizedDescription
         }
@@ -208,6 +410,7 @@ final class AppModel: ObservableObject {
     func createNewSession(from session: CodexSession) async {
         guard let artifact = handoffArtifact else { return }
         do {
+            try await appServer.start()
             let receipt = try await rollover.create(
                 source: session,
                 artifact: artifact,
@@ -219,31 +422,10 @@ final class AppModel: ObservableObject {
             rolloverReceipt = receipt
             rolloverPhase = .ready
             await refresh()
+            await appServer.shutdown()
         } catch {
+            await appServer.shutdown()
             rolloverPhase = .idle
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func archiveSource() async {
-        guard let receipt = rolloverReceipt, let artifact = handoffArtifact else { return }
-        rolloverPhase = .archiving
-        do {
-            rolloverReceipt = try await rollover.archiveSource(receipt, artifact: artifact)
-            rolloverPhase = .ready
-            await refresh()
-        } catch {
-            rolloverPhase = .ready
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func unarchiveSource() async {
-        guard let receipt = rolloverReceipt, let artifact = handoffArtifact else { return }
-        do {
-            rolloverReceipt = try await rollover.unarchiveSource(receipt, artifact: artifact)
-            await refresh()
-        } catch {
             errorMessage = error.localizedDescription
         }
     }
@@ -259,9 +441,14 @@ final class AppModel: ObservableObject {
         do {
             let loaded = try await repository.load(codexHome: codexHome)
             sessions = loaded
+            currentPage = min(currentPage, max(0, pageCount - 1))
             try await metrics.record(loaded)
+            completedTransfers = countCompletedTransfers()
             if let selectedSessionID {
                 histories[selectedSessionID] = try await metrics.history(threadID: selectedSessionID)
+            }
+            if let largest = loaded.filter({ !$0.archived }).max(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }) {
+                histories[largest.id] = try await metrics.history(threadID: largest.id)
             }
             if selectedSessionID == nil { selectedSessionID = visibleSessions.first?.id }
             errorMessage = nil
@@ -280,11 +467,44 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        let value = searchInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            self?.search = value
+            self?.currentPage = 0
+        }
+    }
+
+    private func fuzzyMatch(_ query: String, in text: String) -> Bool {
+        let haystack = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        if haystack.contains(query) { return true }
+        let words = haystack.split { !$0.isLetter && !$0.isNumber }
+        let acronym = String(words.prefix(12).compactMap(\.first))
+        return query.split { !$0.isLetter && !$0.isNumber }.allSatisfy { token in
+            acronym.contains(token) || words.contains { word in
+                word.hasPrefix(token) || (word.count <= token.count + 3 && isSubsequence(token, of: word))
+            }
+        }
+    }
+
+    private func isSubsequence(_ needle: Substring, of haystack: Substring) -> Bool {
+        var index = haystack.startIndex
+        for character in needle {
+            guard let match = haystack[index...].firstIndex(of: character) else { return false }
+            index = haystack.index(after: match)
+        }
+        return true
+    }
+
     private func requestNotificationPermission() async {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
 
     private func notifyIfNeeded(_ sessions: [CodexSession]) async {
+        guard notificationsEnabled else { return }
         guard let session = sessions
             .filter({ !$0.archived && severity(for: $0) == .action })
             .max(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }) else { return }
@@ -296,5 +516,20 @@ final class AppModel: ObservableObject {
         content.sound = .default
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
         UserDefaults.standard.set(true, forKey: key)
+    }
+
+    private func countCompletedTransfers() -> Int {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lilly/Handoffs", isDirectory: true)
+        guard let children = try? FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        return children.reduce(into: 0) { count, directory in
+            if FileManager.default.fileExists(atPath: directory.appendingPathComponent("rollover.json").path) {
+                count += 1
+            }
+        }
     }
 }

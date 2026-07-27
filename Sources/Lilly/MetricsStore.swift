@@ -3,6 +3,7 @@ import Foundation
 
 actor MetricsStore {
     private let databasePath: String
+    private var lastRecordedBytes: [String: Int64] = [:]
 
     init() {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -36,14 +37,22 @@ actor MetricsStore {
         ) == SQLITE_OK, let statement else { throw error(database) }
         defer { sqlite3_finalize(statement) }
 
-        for session in sessions where !session.archived {
-            guard let bytes = session.fileSize else { continue }
-            sqlite3_reset(statement)
-            sqlite3_clear_bindings(statement)
-            sqlite3_bind_text(statement, 1, session.id, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_int64(statement, 2, minute)
-            sqlite3_bind_int64(statement, 3, bytes)
-            guard sqlite3_step(statement) == SQLITE_DONE else { throw error(database) }
+        try execute(database, "BEGIN IMMEDIATE")
+        do {
+            for session in sessions where !session.archived {
+                guard let bytes = session.fileSize, lastRecordedBytes[session.id] != bytes else { continue }
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+                sqlite3_bind_text(statement, 1, session.id, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int64(statement, 2, minute)
+                sqlite3_bind_int64(statement, 3, bytes)
+                guard sqlite3_step(statement) == SQLITE_DONE else { throw error(database) }
+                lastRecordedBytes[session.id] = bytes
+            }
+            try execute(database, "COMMIT")
+        } catch {
+            try? execute(database, "ROLLBACK")
+            throw error
         }
     }
 

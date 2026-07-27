@@ -3,19 +3,30 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.scope) {
-                Section("Sessions") {
-                    Label("Active", systemImage: SessionScope.active.symbol).tag(SessionScope.active)
-                    Label("Attention · \(model.attentionSessions.count)", systemImage: SessionScope.attention.symbol).tag(SessionScope.attention)
-                    Label("Archive", systemImage: SessionScope.archive.symbol).tag(SessionScope.archive)
+            VStack(spacing: 0) {
+                List(selection: $model.scope) {
+                    Section("Sessions") {
+                        Label("Active", systemImage: SessionScope.active.symbol).tag(SessionScope.active)
+                        Label("Attention · \(model.attentionSessions.count)", systemImage: SessionScope.attention.symbol).tag(SessionScope.attention)
+                        Label("Archive", systemImage: SessionScope.archive.symbol).tag(SessionScope.archive)
+                    }
+                    Section("Codex") {
+                        Label(model.connectionState.label, systemImage: model.connectionState == .connected ? "checkmark.circle" : "bolt.slash")
+                        Text(model.account.detail).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                Section("Codex") {
-                    Label(model.connectionState.label, systemImage: model.connectionState == .connected ? "checkmark.circle" : "bolt.slash")
-                    Text(model.account.detail).font(.caption).foregroundStyle(.secondary)
+                Divider()
+                Button { openSettings() } label: {
+                    Label("Settings", systemImage: "gearshape")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .buttonStyle(.plain)
+                .padding(14)
+                .accessibilityLabel("Settings")
             }
             .navigationTitle("Lilly")
             .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 270)
@@ -35,13 +46,17 @@ struct ContentView: View {
                 )
             }
         }
-        .searchable(text: $model.search, prompt: "Session or project")
+        .searchable(text: $model.searchInput, prompt: "Session, project, or phrase")
         .toolbar {
-            ToolbarItem {
+            ToolbarItemGroup {
                 Button { Task { await model.refresh() } } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
                 .disabled(model.isLoading)
+                Button { openSettings() } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .keyboardShortcut(",", modifiers: .command)
             }
         }
         .frame(minWidth: 1120, minHeight: 680)
@@ -53,6 +68,7 @@ private struct SessionDashboard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let visibleSessions = model.visibleSessions
         VStack(alignment: .leading, spacing: 18) {
             SessionMonitoringHeader()
             .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: model.attentionSessions.count)
@@ -61,34 +77,57 @@ private struct SessionDashboard: View {
                 ErrorBanner(message: error) { model.errorMessage = nil }
             }
 
-            HStack {
+            HStack(spacing: 10) {
                 Text(model.scope.title)
                     .font(.title2.weight(.semibold))
+                Spacer()
+                Picker("Project", selection: $model.projectFilter) {
+                    Text("All projects").tag("")
+                    ForEach(model.projects, id: \.self) { Text($0).tag($0) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 180)
+                .accessibilityLabel("Project filter")
+                Picker("Sort", selection: $model.sessionSort) {
+                    ForEach(SessionSort.allCases) { sort in Text(sort.title).tag(sort) }
+                }
+                .labelsHidden()
+                .frame(width: 110)
+                .accessibilityLabel("Sort sessions")
             }
 
             VStack(spacing: 0) {
                 SessionRowHeader()
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.visibleSessions) { session in
-                            Button {
-                                model.selectedSessionID = session.id
-                            } label: {
-                                SessionRow(
-                                    session: session,
-                                    severity: model.severity(for: session),
-                                    isSelected: model.selectedSessionID == session.id
-                                )
-                            }
-                            .buttonStyle(.plain)
+                if visibleSessions.isEmpty {
+                    ContentUnavailableView(
+                        "No matching sessions",
+                        systemImage: "magnifyingglass",
+                        description: Text("Change the search, project, or status filter.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(visibleSessions.enumerated()), id: \.element.id) { index, session in
+                                Button {
+                                    model.selectedSessionID = session.id
+                                } label: {
+                                    SessionRow(
+                                        session: session,
+                                        severity: model.severity(for: session),
+                                        isSelected: model.selectedSessionID == session.id
+                                    )
+                                }
+                                .buttonStyle(.plain)
 
-                            if session.id != model.visibleSessions.last?.id {
-                                Divider()
-                                    .padding(.horizontal, 18)
+                                if index + 1 < visibleSessions.count {
+                                    Divider()
+                                        .padding(.horizontal, 18)
+                                }
                             }
                         }
+                        .padding(8)
                     }
-                    .padding(8)
                 }
             }
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -97,6 +136,36 @@ private struct SessionDashboard: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(.separator.opacity(0.4), lineWidth: 0.5)
             }
+
+            HStack(spacing: 10) {
+                Text(model.pageRange)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button { model.previousPage() } label: {
+                    Label("Previous page", systemImage: "chevron.left")
+                }
+                .labelStyle(.iconOnly)
+                .disabled(model.currentPage == 0)
+                Text("Page \((model.currentPage + 1).formatted()) of \(model.pageCount.formatted())")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button { model.nextPage() } label: {
+                    Label("Next page", systemImage: "chevron.right")
+                }
+                .labelStyle(.iconOnly)
+                .disabled(model.currentPage + 1 >= model.pageCount)
+            }
+            .padding(.horizontal, 4)
+
+            HStack {
+                Label(model.monitoringPaused ? "Monitoring paused" : "Watching for session changes", systemImage: model.monitoringPaused ? "pause.circle" : "dot.radiowaves.left.and.right")
+                Spacer()
+                Text("\(model.completedTransfers.formatted()) completed handoffs · Updated \(Date.now.lillyRelative)")
+            }
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 4)
         }
         .padding(24)
     }
@@ -241,7 +310,9 @@ private struct SessionMonitoringHeader: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text(model.connectionState == .connected ? "Codex connected · sizes update automatically" : "Reconnect Codex to resume monitoring")
+                Text(model.connectionState == .connected
+                    ? "\(model.totalActiveBytes.lillyFileSize) stored · sizes update automatically"
+                    : "Reconnect Codex to resume monitoring")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -277,7 +348,7 @@ private struct SessionMonitoringHeader: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 18)
         .background(Color.accentColor.opacity(0.055), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
+            .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(Color.accentColor.opacity(0.14), lineWidth: 0.7)
         }
@@ -420,16 +491,14 @@ private struct SessionDetail: View {
                             .foregroundStyle(.green)
                         LabeledContent("Thread ID", value: receipt.newThreadID)
                             .textSelection(.enabled)
-                        if receipt.sourceArchivedAt == nil {
-                            Button("Archive old session") {
-                                Task { await model.archiveSource() }
-                            }
-                        } else {
-                            HStack {
-                                Text("Old session archived").foregroundStyle(.secondary)
-                                Button("Restore") { Task { await model.unarchiveSource() } }
-                            }
+                        Button("Open in Codex") {
+                            guard let url = URL(string: "codex://threads/\(receipt.newThreadID)") else { return }
+                            NSWorkspace.shared.open(url)
                         }
+                        .buttonStyle(.borderedProminent)
+                        Label("Original session kept unchanged", systemImage: "lock.shield")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     .padding(14)
                     .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -539,6 +608,7 @@ private struct SessionHealthSummary: View {
                 SessionMetadata(symbol: "number", label: "Tokens", value: session.tokensUsed.formatted())
                 SessionMetadata(symbol: "clock", label: "Last activity", value: session.updatedAt.lillyRelative)
             }
+
         }
         .padding(20)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -767,13 +837,27 @@ struct MenuBarView: View {
             if let session = model.largestActiveSession {
                 Text(session.title).font(.headline).lineLimit(1)
                 Label(session.fileSize?.lillyFileSize ?? "File missing", systemImage: model.severity(for: session).symbol)
+                if let growth = model.hourlyGrowth(for: session) {
+                    Text("+\(growth.lillyFileSize) in the last hour")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Text(session.projectName).font(.caption).foregroundStyle(.secondary)
             } else {
                 ContentUnavailableView("No sessions", systemImage: "bubble.left.and.exclamationmark.bubble.right")
             }
             Divider()
             Button("Open Lilly") { openWindow(id: "main") }
+            if let session = model.largestActiveSession, model.severity(for: session) == .action {
+                Button("Prepare handoff") {
+                    model.selectedSessionID = session.id
+                    openWindow(id: "main")
+                }
+            }
             Button("Refresh") { Task { await model.refresh() } }
+            Button(model.monitoringPaused ? "Resume monitoring" : "Pause monitoring") {
+                model.setMonitoringPaused(!model.monitoringPaused)
+            }
             SettingsLink { Text("Settings") }
             Divider()
             Button("Quit") { NSApplication.shared.terminate(nil) }
@@ -814,20 +898,97 @@ struct SettingsView: View {
                         .frame(width: 80)
                     Text("MB")
                 }
+                Text("The handoff threshold must stay above the warning threshold.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Handoff") {
+                Picker("Analysis model", selection: Binding(
+                    get: { model.analysisModel },
+                    set: { model.selectAnalysisModel($0) }
+                )) {
+                    ForEach(model.availableModels) { option in
+                        Text(option.displayName).tag(option.id)
+                    }
+                }
+                .disabled(model.availableModels.isEmpty)
+                Picker("Reasoning effort", selection: $model.analysisReasoningEffort) {
+                    ForEach(model.availableReasoningEfforts) { effort in
+                        Text(effort.id.capitalized).tag(effort.id)
+                    }
+                }
+                .disabled(model.availableReasoningEfforts.isEmpty)
+                if let selected = model.selectedAnalysisModel {
+                    Text(selected.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Run diagnostics to load the models available to this Codex account.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Stepper(value: $model.handoffTokenLimit, in: 5_000...40_000, step: 5_000) {
+                    LabeledContent("Maximum length", value: "\(model.handoffTokenLimit.formatted()) tokens")
+                }
+                Text("Lilly targets this ceiling after deterministic cleanup. Larger values cost more Codex usage.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Codex") {
                 LabeledContent("Status", value: model.connectionState.label)
                 LabeledContent("Account", value: model.account.detail)
+                LabeledContent("CODEX_HOME") {
+                    Text(model.codexHomePath)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Button("Choose folder…") { chooseCodexHome() }
+                    Button("Use detected folder") { Task { await model.setCodexHome(nil) } }
+                    Spacer()
+                    Button("Run diagnostics") { Task { await model.runDiagnostics() } }
+                }
+                if !model.diagnosticResult.isEmpty {
+                    Text(model.diagnosticResult)
+                        .font(.caption)
+                        .foregroundStyle(model.diagnosticResult.hasPrefix("Connection") ? .green : .secondary)
+                }
             }
             Section("System") {
+                Picker("Sessions per page", selection: $model.pageSize) {
+                    ForEach([25, 50, 100, 200], id: \.self) { Text($0.formatted()).tag($0) }
+                }
+                Toggle("Notifications", isOn: $model.notificationsEnabled)
+                Toggle("Pause automatic monitoring", isOn: Binding(
+                    get: { model.monitoringPaused },
+                    set: { model.setMonitoringPaused($0) }
+                ))
                 Toggle("Launch Lilly at login", isOn: Binding(
                     get: { model.launchAtLogin },
                     set: { model.setLaunchAtLogin($0) }
                 ))
+                Button("Show Lilly data in Finder") {
+                    let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                        .appendingPathComponent("Lilly", isDirectory: true)
+                    NSWorkspace.shared.activateFileViewerSelecting([root])
+                }
             }
         }
         .formStyle(.grouped)
+        .onChange(of: model.warningMegabytes) { model.validateThresholds() }
+        .onChange(of: model.actionMegabytes) { model.validateThresholds() }
         .padding()
-        .frame(width: 480, height: 410)
+        .frame(width: 560, height: 650)
+    }
+
+    private func chooseCodexHome() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Use this folder"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await model.setCodexHome(url.path) }
     }
 }

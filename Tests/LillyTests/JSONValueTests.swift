@@ -21,6 +21,10 @@ final class JSONValueTests: XCTestCase {
 
         let threads = try await server.listThreads(limit: 5)
         XCTAssertFalse(threads["data"]?.arrayValue?.isEmpty ?? true)
+        let models = try await server.models()
+        XCTAssertFalse(models.isEmpty)
+        XCTAssertTrue(models.allSatisfy { !$0.efforts.isEmpty })
+        XCTAssertTrue(models.allSatisfy { model in model.efforts.contains { $0.id == model.defaultEffort } })
         let codexHome = await server.codexHome
         XCTAssertNotNil(codexHome)
         await server.shutdown()

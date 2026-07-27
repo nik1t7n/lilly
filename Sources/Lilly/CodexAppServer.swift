@@ -28,6 +28,11 @@ actor CodexAppServer {
 
         process.executableURL = executable
         process.arguments = ["app-server", "--stdio"]
+        if let customHome = UserDefaults.standard.string(forKey: "customCodexHome"), !customHome.isEmpty {
+            var environment = ProcessInfo.processInfo.environment
+            environment["CODEX_HOME"] = customHome
+            process.environment = environment
+        }
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr
@@ -83,6 +88,33 @@ actor CodexAppServer {
         try await request("account/usage/read", params: .object([:]))
     }
 
+    func models() async throws -> [CodexModelOption] {
+        let response = try await request(
+            "model/list",
+            params: .object(["includeHidden": .bool(false), "limit": .number(100)])
+        )
+        return response["data"]?.arrayValue?.compactMap { value in
+            guard let id = value["model"]?.stringValue,
+                  let displayName = value["displayName"]?.stringValue,
+                  let defaultEffort = value["defaultReasoningEffort"]?.stringValue else { return nil }
+            let efforts: [CodexModelOption.Effort] = value["supportedReasoningEfforts"]?.arrayValue?.compactMap { effort -> CodexModelOption.Effort? in
+                guard let id = effort["reasoningEffort"]?.stringValue else { return nil }
+                return CodexModelOption.Effort(
+                    id: id,
+                    description: effort["description"]?.stringValue ?? ""
+                )
+            } ?? []
+            return CodexModelOption(
+                id: id,
+                displayName: displayName,
+                description: value["description"]?.stringValue ?? "",
+                isDefault: value["isDefault"]?.boolValue ?? false,
+                defaultEffort: defaultEffort,
+                efforts: efforts
+            )
+        } ?? []
+    }
+
     func listThreads(archived: Bool = false, limit: Int = 200) async throws -> JSONValue {
         try await request(
             "thread/list",
@@ -106,7 +138,14 @@ actor CodexAppServer {
         return try await request("thread/start", params: .object(params))
     }
 
-    func startTurn(threadID: String, text: String, readOnly: Bool = false, outputSchema: JSONValue? = nil) async throws -> JSONValue {
+    func startTurn(
+        threadID: String,
+        text: String,
+        readOnly: Bool = false,
+        outputSchema: JSONValue? = nil,
+        model: String? = nil,
+        effort: String? = nil
+    ) async throws -> JSONValue {
         var params: [String: JSONValue] = [
             "threadId": .string(threadID),
             "input": .array([
@@ -118,6 +157,8 @@ actor CodexAppServer {
             params["approvalPolicy"] = .string("never")
         }
         if let outputSchema { params["outputSchema"] = outputSchema }
+        if let model { params["model"] = .string(model) }
+        if let effort { params["effort"] = .string(effort) }
         return try await request("turn/start", params: .object(params))
     }
 
@@ -125,9 +166,18 @@ actor CodexAppServer {
         threadID: String,
         text: String,
         readOnly: Bool = false,
-        outputSchema: JSONValue? = nil
+        outputSchema: JSONValue? = nil,
+        model: String? = nil,
+        effort: String? = nil
     ) async throws -> String {
-        let response = try await startTurn(threadID: threadID, text: text, readOnly: readOnly, outputSchema: outputSchema)
+        let response = try await startTurn(
+            threadID: threadID,
+            text: text,
+            readOnly: readOnly,
+            outputSchema: outputSchema,
+            model: model,
+            effort: effort
+        )
         guard let turnID = response["turn"]?["id"]?.stringValue else {
             throw LillyError.invalidResponse("turn/start did not return an identifier")
         }
@@ -135,14 +185,6 @@ actor CodexAppServer {
         return try await withCheckedThrowingContinuation { continuation in
             turnContinuations[turnID] = continuation
         }
-    }
-
-    func archive(threadID: String) async throws {
-        _ = try await request("thread/archive", params: .object(["threadId": .string(threadID)]))
-    }
-
-    func unarchive(threadID: String) async throws {
-        _ = try await request("thread/unarchive", params: .object(["threadId": .string(threadID)]))
     }
 
     func readThread(threadID: String, includeTurns: Bool = false) async throws -> JSONValue {

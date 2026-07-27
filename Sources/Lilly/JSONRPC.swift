@@ -46,6 +46,11 @@ enum JSONValue: Codable, Sendable, Equatable {
         return Int(value)
     }
 
+    var boolValue: Bool? {
+        guard case .bool(let value) = self else { return nil }
+        return value
+    }
+
     var arrayValue: [JSONValue]? {
         guard case .array(let value) = self else { return nil }
         return value
@@ -84,4 +89,3 @@ struct RPCResponse: Decodable, Sendable {
     let method: String?
     let params: JSONValue?
 }
-

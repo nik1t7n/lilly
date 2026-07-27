@@ -3,6 +3,7 @@ import Foundation
 
 actor SessionRepository {
     private let fileManager = FileManager.default
+    private var fileCache: [String: FileState] = [:]
 
     func load(codexHome: String) throws -> [CodexSession] {
         let databasePath = URL(fileURLWithPath: codexHome).appendingPathComponent("state_5.sqlite").path
@@ -14,7 +15,8 @@ actor SessionRepository {
         defer { sqlite3_close(database) }
 
         let query = """
-        SELECT id, rollout_path, created_at, updated_at, cwd, title, preview,
+        SELECT id, rollout_path, created_at, updated_at, cwd,
+               substr(title, 1, 500), substr(preview, 1, 1000),
                tokens_used, archived, model, reasoning_effort
         FROM threads
         WHERE preview <> ''
@@ -30,14 +32,13 @@ actor SessionRepository {
         var sessions: [CodexSession] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             let rolloutPath = text(statement, 1)
-            let attributes = try? fileManager.attributesOfItem(atPath: rolloutPath)
-            let fileSize = (attributes?[.size] as? NSNumber)?.int64Value
-            let modifiedAt = attributes?[.modificationDate] as? Date
+            let updatedAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, 3))
+            let fileState = fileState(path: rolloutPath, updatedAt: updatedAt)
             sessions.append(CodexSession(
                 id: text(statement, 0),
                 rolloutPath: rolloutPath,
                 createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2)),
-                updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 3)),
+                updatedAt: updatedAt,
                 cwd: text(statement, 4),
                 title: text(statement, 5),
                 preview: text(statement, 6),
@@ -45,11 +46,28 @@ actor SessionRepository {
                 archived: sqlite3_column_int(statement, 8) != 0,
                 model: nullableText(statement, 9),
                 reasoningEffort: nullableText(statement, 10),
-                fileSize: fileSize,
-                fileModifiedAt: modifiedAt
+                fileSize: fileState.size,
+                fileModifiedAt: fileState.modifiedAt
             ))
         }
         return sessions
+    }
+
+    private func fileState(path: String, updatedAt: Date) -> FileState {
+        if let cached = fileCache[path],
+           cached.sessionUpdatedAt == updatedAt,
+           Date().timeIntervalSince(cached.checkedAt) < 60 {
+            return cached
+        }
+        let attributes = try? fileManager.attributesOfItem(atPath: path)
+        let state = FileState(
+            sessionUpdatedAt: updatedAt,
+            checkedAt: .now,
+            size: (attributes?[.size] as? NSNumber)?.int64Value,
+            modifiedAt: attributes?[.modificationDate] as? Date
+        )
+        fileCache[path] = state
+        return state
     }
 
     private func text(_ statement: OpaquePointer, _ column: Int32) -> String {
@@ -60,4 +78,11 @@ actor SessionRepository {
     private func nullableText(_ statement: OpaquePointer, _ column: Int32) -> String? {
         sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : text(statement, column)
     }
+}
+
+private struct FileState {
+    let sessionUpdatedAt: Date
+    let checkedAt: Date
+    let size: Int64?
+    let modifiedAt: Date?
 }
