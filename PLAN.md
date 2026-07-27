@@ -355,9 +355,19 @@ App Server используется для:
 ├── Handoffs/
 │   └── <source-thread-id>/
 │       ├── handoff.md
-│       └── manifest.json
+│       ├── manifest.json
+│       └── summary-state-<configuration>.json
 └── Logs/
     └── lilly.log
+
+~/Library/Caches/Lilly/
+├── ScanState/
+│   ├── v3-<source-path-hash>.json
+│   └── Evidence/<generation>.sqlite
+└── Summaries/v3/<model-effort-version>/
+    ├── chunks/<content-hash>.json
+    ├── drafts/<merged-summary-hash>.md
+    └── verified/<handoff-revision-hash>
 ```
 
 `lilly.sqlite` хранит только:
@@ -595,20 +605,26 @@ source_refs
 6. прочитать новый поток обратно через App Server;
 7. убедиться, что handoff доступен в новой сессии;
 8. показать ссылку `Открыть новую сессию`;
-9. отдельно предложить архивировать старую;
-10. записать результат переноса.
+9. записать результат переноса.
 
-Если любой шаг до пункта 7 не удался, старая сессия остаётся активной. Если не удалось только архивирование, новая сессия сохраняется, а Lilly предлагает повторить архив позже.
-
-Удаления в первой версии нет. Архив можно отменить через unarchive.
+Если любой шаг не удался, исходная сессия остаётся без изменений. Lilly не архивирует и не удаляет её ни автоматически, ни после успешного переноса.
 
 ### 11.11. Псевдокод конвейера
 
 ```text
 snapshot = lockReadOnlySnapshot(session)
-assert snapshot.hasNoActiveTurn
+checkpoint = loadCheckpoint(session)
 
-for record in streamJSONL(snapshot.path):
+if checkpoint.matches(inode, size, mtime, prefixHash, boundaryHash):
+    if snapshot.isUnchanged:
+        return checkpoint.report
+    streamOffset = checkpoint.byteOffset
+    state = checkpoint.accumulator
+else:
+    streamOffset = 0
+    state = emptyAccumulator
+
+for record in streamJSONL(snapshot.path, from: streamOffset):
     meta = classifyWithoutCopyingLargePayload(record)
     index.append(meta)
     turnGraph.consume(meta, boundedPayload(record))
@@ -616,17 +632,21 @@ for record in streamJSONL(snapshot.path):
         spillCompletedTurnsToSQLite()
 
 assert snapshot.isStillStable()
+saveCheckpointAtomically(state, snapshot)
 
 facts = deterministicExtract(turnGraph)
 facts = deduplicateAndSupersede(facts)
 facts = redactSecrets(facts)
-chunks = chunkByCompleteTurn(facts, maxInputTokens: 40_000)
+newFacts = facts.after(lastSummarizedRecord)
+chunks = stableChunks(newFacts, maxCharacters: 120_000)
 
 summaries = chunks.mapResumeSafe {
-    codex.summarizeEphemerally($0, strictSchema, readOnly: true)
+    contentCache.get($0, model, effort, promptVersion)
+        ?? codex.summarizeEphemerally($0, strictSchema, readOnly: true)
 }
 
-handoff = codex.synthesize(mergeDeterministically(summaries))
+accumulatedSummary = mergeDeterministically(previousSummary + summaries)
+handoff = draftCache.get(accumulatedSummary) ?? codex.synthesize(accumulatedSummary)
 verification = verifyLocally(handoff) + verifyAgainstRepository(handoff)
 
 guard verification.passed else { stopWithoutMutation() }
@@ -672,11 +692,15 @@ Handoff — не пересказ разговора по порядку. Это
 
 FSEvents лишь сообщает, что что-то изменилось. Lilly не пересканирует весь каталог и не парсит JSONL при каждом событии. Размеры обновляются дешёвыми файловыми атрибутами; глубокий скан запускается только пользователем или для новой опасной сессии после debounce.
 
+Глубокий скан сохраняет контрольную точку с inode, размером, временем изменения, отпечатками начала и границы старого префикса, номером последней записи и ограниченным накопителем доказательств. Неизменившийся файл возвращается из кэша. Для append-only роста читаются только байты после прежнего размера. Уменьшение, замена inode, изменение файла без роста или несовпадение отпечатков заставляют безопасно выполнить полный скан.
+
+Кэш модели адресуется содержимым. Summary чанка зависит от текста чанка, модели, reasoning effort и версии промпта, поэтому рост полного JSONL не инвалидирует старые результаты. Сохранённое структурированное summary дополняется только фактами после последней обработанной записи и затем детерминированно объединяется. Проверка handoff переиспользуется только для чистого Git-репозитория на том же commit; dirty и non-Git состояния всегда проверяются заново.
+
 Каталог кэширует атрибуты неизменившихся rollout-файлов на 60 секунд и сразу обновляет активные строки при изменении `updated_at`. Таблица показывает одну страницу через `LazyVStack`; поиск нормализует регистр и диакритику, поддерживает неполные слова и сокращения и применяется после 180 мс задержки. Метрики записываются только при изменении размера и одной SQLite-транзакцией.
 
 Сам дашборд не должен воспроизводить проблему Codex. Поэтому список берётся из State DB/App Server без восстановления каждого rollout-файла.
 
-Реальный замер на живом JSONL 1,76 ГБ: 103 535 записей обработаны примерно за 50 секунд, пик общего SwiftUI-процесса 208 МБ, после завершения 161 МБ, idle после чистого запуска около 82 МБ и 0% CPU. Старую цель 150 МБ для общего процесса заменили измеренным потолком 220 МБ. Следующий архитектурный шаг для дальнейшего снижения — отдельный краткоживущий scanner helper, но для personal alpha он не нужен: нагрев прекращается после скана, гигабайтных пиков нет.
+Реальный замер на живом JSONL 1,76 ГБ: 103 535 записей обработаны примерно за 50 секунд, пик общего SwiftUI-процесса 208 МБ, после завершения 161 МБ, idle после чистого запуска около 82 МБ и 0% CPU. Старую цель 150 МБ для общего процесса заменили измеренным потолком 220 МБ. На реальной сессии GSO первый скан нового кэша занял 10,3 секунды, повторный неизменённый прогон — 0,59 секунды. Отдельный тест на двух последовательных частях реального JSONL подтвердил, что инкрементальный результат совпадает с полным сканом по числу записей, категориям, сообщениям и tool cards.
 
 ## 14. Безопасность и приватность
 

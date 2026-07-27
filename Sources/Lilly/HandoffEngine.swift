@@ -7,6 +7,8 @@ struct HandoffArtifact: Sendable {
     let manifestURL: URL
     let sourceThreadID: String
     let sourceDigest: String
+    let configurationKey: String?
+    let maxTokens: Int?
 }
 
 enum HandoffPhase: String, Sendable {
@@ -32,6 +34,21 @@ actor HandoffEngine {
         self.appServer = appServer
     }
 
+    func cachedArtifact(
+        report: SessionScanReport,
+        sessionID: String,
+        model: String,
+        effort: String,
+        maxTokens: Int
+    ) throws -> HandoffArtifact? {
+        let key = configurationKey(model: model, effort: effort)
+        guard let artifact = try restoreArtifact(sessionID: sessionID),
+              artifact.sourceDigest == report.fileDigest,
+              artifact.configurationKey == key,
+              artifact.maxTokens == maxTokens else { return nil }
+        return artifact
+    }
+
     func restoreArtifact(sessionID: String) throws -> HandoffArtifact? {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lilly/Handoffs/\(sessionID)", isDirectory: true)
@@ -52,7 +69,9 @@ actor HandoffEngine {
             markdownURL: markdownURL,
             manifestURL: manifestURL,
             sourceThreadID: sessionID,
-            sourceDigest: manifest.sourceDigest
+            sourceDigest: manifest.sourceDigest,
+            configurationKey: manifest.configurationKey,
+            maxTokens: manifest.maxTokens
         )
     }
 
@@ -64,17 +83,35 @@ actor HandoffEngine {
         maxTokens: Int = 20_000,
         progress: Progress? = nil
     ) async throws -> HandoffArtifact {
-        let configurationKey = "\(model)-\(effort)"
-        await progress?(.preparing, 0, 1)
-        let units = evidenceReducer.reduce(report)
-        let chunks = chunk(units)
-        guard !chunks.isEmpty else { throw LillyError.verification("в сессии не найден смысловой контекст") }
+        let configurationKey = configurationKey(model: model, effort: effort)
+        if let existing = try cachedArtifact(
+            report: report,
+            sessionID: session.id,
+            model: model,
+            effort: effort,
+            maxTokens: maxTokens
+        ) {
+            await progress?(.ready, 1, 1)
+            return existing
+        }
 
-        var summaries: [ChunkSummary] = []
+        await progress?(.preparing, 0, 1)
+        let savedState = try loadSummaryState(sessionID: session.id, configurationKey: configurationKey, maxTokens: maxTokens)
+        let resumableState = savedState.flatMap {
+            $0.scanGeneration == report.scanGeneration && $0.sourcePath == report.sourcePath ? $0 : nil
+        }
+        let processedRecords = resumableState?.processedRecords ?? 0
+        let units = evidenceReducer.reduce(report).filter { $0.sourceLine > processedRecords }
+        let chunks = chunk(units)
+        guard !chunks.isEmpty || !(resumableState?.summaries.isEmpty ?? true) else {
+            throw LillyError.verification("в сессии не найден смысловой контекст")
+        }
+
+        var summaries = resumableState?.summaries ?? []
         for (index, chunk) in chunks.enumerated() {
             try Task.checkCancellation()
             await progress?(.summarizing, index + 1, chunks.count)
-            if let cached = try cachedSummary(chunk: chunk, sourceDigest: report.fileDigest, configurationKey: configurationKey) {
+            if let cached = try cachedSummary(chunk: chunk, configurationKey: configurationKey) {
                 summaries.append(cached)
                 continue
             }
@@ -84,7 +121,7 @@ actor HandoffEngine {
             }
             let response = try await appServer.runTurn(
                 threadID: threadID,
-                text: summaryPrompt(chunk: chunk, index: index, total: chunks.count),
+                text: summaryPrompt(chunk: chunk),
                 readOnly: true,
                 outputSchema: Self.summarySchema,
                 model: model,
@@ -94,16 +131,27 @@ actor HandoffEngine {
                   let summary = try? JSONDecoder().decode(ChunkSummary.self, from: data) else {
                 throw LillyError.invalidResponse("пакет \(index + 1) не соответствует схеме")
             }
-            try saveCachedSummary(summary, chunk: chunk, sourceDigest: report.fileDigest, configurationKey: configurationKey)
+            try saveCachedSummary(summary, chunk: chunk, configurationKey: configurationKey)
             summaries.append(summary)
         }
-
         await progress?(.synthesizing, 1, 1)
+        let merged = merge(summaries)
+        try saveSummaryState(
+            .init(
+                scanGeneration: report.scanGeneration,
+                sourcePath: report.sourcePath,
+                processedRecords: report.totalRecords,
+                summaries: [merged]
+            ),
+            sessionID: session.id,
+            configurationKey: configurationKey,
+            maxTokens: maxTokens
+        )
+        let mergedDigest = try digest(merged)
         var markdown: String
-        if let cachedDraft = try cachedDraft(sourceDigest: report.fileDigest, configurationKey: configurationKey) {
+        if let cachedDraft = try cachedDraft(mergedDigest: mergedDigest, configurationKey: configurationKey, maxTokens: maxTokens) {
             markdown = cachedDraft
         } else {
-            let merged = merge(summaries)
             let synthesisThread = try await appServer.startThread(cwd: session.cwd, model: model, ephemeral: true)
             guard let synthesisThreadID = synthesisThread["thread"]?["id"]?.stringValue else {
                 throw LillyError.invalidResponse("не удалось создать сессию финального синтеза")
@@ -116,40 +164,50 @@ actor HandoffEngine {
                 effort: effort
             )
             markdown = normalizeMarkdown(redactor.redact(rawMarkdown).text)
-            try saveDraft(markdown, sourceDigest: report.fileDigest, configurationKey: configurationKey)
+            try saveDraft(markdown, mergedDigest: mergedDigest, configurationKey: configurationKey, maxTokens: maxTokens)
         }
         try verifyStructure(markdown, maxTokens: maxTokens)
 
-        var verification = Verification(passed: false, issues: ["not verified"])
-        for attempt in 0...2 {
-            await progress?(.verifying, attempt + 1, 3)
-            verification = try await verifyAgainstRepository(markdown: markdown, session: session, model: model, effort: effort)
-            guard !verification.passed else { break }
-            guard attempt < 2 else { break }
-            await progress?(.repairing, attempt + 1, 2)
-            markdown = try await repair(
-                markdown: markdown,
-                issues: verification.issues,
-                session: session,
-                model: model,
-                effort: effort
-            )
-            try verifyStructure(markdown, maxTokens: maxTokens)
+        var verification = Verification(passed: try isVerificationCached(markdown: markdown, session: session, configurationKey: configurationKey), issues: [])
+        if !verification.passed {
+            for attempt in 0...2 {
+                await progress?(.verifying, attempt + 1, 3)
+                verification = try await verifyAgainstRepository(markdown: markdown, session: session, model: model, effort: effort)
+                guard !verification.passed else { break }
+                guard attempt < 2 else { break }
+                await progress?(.repairing, attempt + 1, 2)
+                markdown = try await repair(
+                    markdown: markdown,
+                    issues: verification.issues,
+                    session: session,
+                    model: model,
+                    effort: effort
+                )
+                try verifyStructure(markdown, maxTokens: maxTokens)
+            }
         }
         guard verification.passed else {
             throw LillyError.verification(verification.issues.joined(separator: "; "))
         }
+        try saveVerification(markdown: markdown, session: session, configurationKey: configurationKey)
+        try saveDraft(markdown, mergedDigest: mergedDigest, configurationKey: configurationKey, maxTokens: maxTokens)
 
         await progress?(.saving, 1, 1)
-        let artifact = try save(markdown: markdown, report: report, session: session)
+        let artifact = try save(
+            markdown: markdown,
+            report: report,
+            session: session,
+            configurationKey: configurationKey,
+            maxTokens: maxTokens
+        )
         await progress?(.ready, 1, 1)
         return artifact
     }
 
-    private func chunk(_ units: [String]) -> [String] {
+    private func chunk(_ units: [EvidenceReducer.Unit]) -> [String] {
         var result: [String] = []
         var current = ""
-        for unit in units {
+        for unit in units.map(\.text) {
             if !current.isEmpty, current.count + unit.count > chunkCharacters {
                 result.append(current)
                 current = ""
@@ -164,10 +222,14 @@ actor HandoffEngine {
         return result
     }
 
-    private func summaryPrompt(chunk: String, index: Int, total: Int) -> String {
+    private func configurationKey(model: String, effort: String) -> String {
+        "\(model)|\(effort)|pipeline-3"
+    }
+
+    private func summaryPrompt(chunk: String) -> String {
         """
         Ты сжимаешь подготовленный фрагмент истории Codex для безопасной передачи работы в новую сессию.
-        Это пакет \(index + 1) из \(total). Не вызывай инструменты и не выполняй работу проекта.
+        Не вызывай инструменты и не выполняй работу проекта.
 
         Правила:
         - сохраняй подтверждённые факты, а не ход рассуждений;
@@ -231,7 +293,10 @@ actor HandoffEngine {
             unresolvedProblems: unique(summaries.flatMap(\.unresolvedProblems)),
             risks: unique(summaries.flatMap(\.risks)),
             openQuestions: unique(summaries.flatMap(\.openQuestions)),
-            exactNextStep: summaries.reversed().compactMap { $0.exactNextStep.nilIfEmpty }.first ?? "Уточнить текущую задачу у пользователя."
+            exactNextStep: String(
+                (summaries.reversed().compactMap { $0.exactNextStep.nilIfEmpty }.first
+                    ?? "Уточнить текущую задачу у пользователя.").prefix(4_000)
+            )
         )
     }
 
@@ -300,41 +365,111 @@ actor HandoffEngine {
         return normalizeMarkdown(redactor.redact(response).text)
     }
 
-    private func cachedSummary(chunk: String, sourceDigest: String, configurationKey: String) throws -> ChunkSummary? {
-        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest, configurationKey: configurationKey)
+    private func cachedSummary(chunk: String, configurationKey: String) throws -> ChunkSummary? {
+        let url = summaryCacheURL(chunk: chunk, configurationKey: configurationKey)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try JSONDecoder().decode(ChunkSummary.self, from: Data(contentsOf: url))
     }
 
-    private func cachedDraft(sourceDigest: String, configurationKey: String) throws -> String? {
-        let url = draftCacheURL(sourceDigest: sourceDigest, configurationKey: configurationKey)
+    private func cachedDraft(mergedDigest: String, configurationKey: String, maxTokens: Int) throws -> String? {
+        let url = draftCacheURL(mergedDigest: mergedDigest, configurationKey: configurationKey, maxTokens: maxTokens)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    private func saveDraft(_ markdown: String, sourceDigest: String, configurationKey: String) throws {
-        let url = draftCacheURL(sourceDigest: sourceDigest, configurationKey: configurationKey)
+    private func saveDraft(_ markdown: String, mergedDigest: String, configurationKey: String, maxTokens: Int) throws {
+        let url = draftCacheURL(mergedDigest: mergedDigest, configurationKey: configurationKey, maxTokens: maxTokens)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try markdown.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func draftCacheURL(sourceDigest: String, configurationKey: String) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Lilly/Summaries/v\(EvidenceReducer.version)/\(sourceDigest)/\(safePath(configurationKey))", isDirectory: true)
-            .appendingPathComponent("draft-v2.md")
+    private func draftCacheURL(mergedDigest: String, configurationKey: String, maxTokens: Int) -> URL {
+        summaryCacheRoot(configurationKey: configurationKey)
+            .appendingPathComponent("drafts", isDirectory: true)
+            .appendingPathComponent("\(mergedDigest)-\(maxTokens).md")
     }
 
-    private func saveCachedSummary(_ summary: ChunkSummary, chunk: String, sourceDigest: String, configurationKey: String) throws {
-        let url = summaryCacheURL(chunk: chunk, sourceDigest: sourceDigest, configurationKey: configurationKey)
+    private func saveCachedSummary(_ summary: ChunkSummary, chunk: String, configurationKey: String) throws {
+        let url = summaryCacheURL(chunk: chunk, configurationKey: configurationKey)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(summary).write(to: url, options: .atomic)
     }
 
-    private func summaryCacheURL(chunk: String, sourceDigest: String, configurationKey: String) -> URL {
-        let hash = SHA256.hash(data: Data(chunk.utf8)).map { String(format: "%02x", $0) }.joined()
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Lilly/Summaries/v\(EvidenceReducer.version)/\(sourceDigest)/\(safePath(configurationKey))", isDirectory: true)
-            .appendingPathComponent("\(hash).json")
+    private func summaryCacheURL(chunk: String, configurationKey: String) -> URL {
+        summaryCacheRoot(configurationKey: configurationKey)
+            .appendingPathComponent("chunks", isDirectory: true)
+            .appendingPathComponent("\(SHA256.hash(data: Data(chunk.utf8)).hex).json")
+    }
+
+    private func summaryCacheRoot(configurationKey: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lilly/Summaries/v\(EvidenceReducer.version)/\(safePath(configurationKey))", isDirectory: true)
+    }
+
+    private func loadSummaryState(sessionID: String, configurationKey: String, maxTokens: Int) throws -> SummaryState? {
+        let url = summaryStateURL(sessionID: sessionID, configurationKey: configurationKey, maxTokens: maxTokens)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(SummaryState.self, from: Data(contentsOf: url))
+    }
+
+    private func saveSummaryState(_ state: SummaryState, sessionID: String, configurationKey: String, maxTokens: Int) throws {
+        let url = summaryStateURL(sessionID: sessionID, configurationKey: configurationKey, maxTokens: maxTokens)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder.pretty.encode(state).write(to: url, options: .atomic)
+    }
+
+    private func summaryStateURL(sessionID: String, configurationKey: String, maxTokens: Int) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lilly/Handoffs/\(sessionID)", isDirectory: true)
+            .appendingPathComponent("summary-state-\(SHA256.hash(data: Data("\(configurationKey)|\(maxTokens)".utf8)).hex).json")
+    }
+
+    private func digest(_ summary: ChunkSummary) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return SHA256.hash(data: try encoder.encode(summary)).hex
+    }
+
+    private func isVerificationCached(markdown: String, session: CodexSession, configurationKey: String) throws -> Bool {
+        guard let revision = try cleanRepositoryRevision(cwd: session.cwd) else { return false }
+        return FileManager.default.fileExists(atPath: verificationURL(markdown: markdown, revision: revision, configurationKey: configurationKey).path)
+    }
+
+    private func saveVerification(markdown: String, session: CodexSession, configurationKey: String) throws {
+        guard let revision = try cleanRepositoryRevision(cwd: session.cwd) else { return }
+        let url = verificationURL(markdown: markdown, revision: revision, configurationKey: configurationKey)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url, options: .atomic)
+    }
+
+    private func verificationURL(markdown: String, revision: String, configurationKey: String) -> URL {
+        let key = SHA256.hash(data: Data("verification-v1\0\(configurationKey)\0\(revision)\0\(markdown)".utf8)).hex
+        return summaryCacheRoot(configurationKey: configurationKey)
+            .appendingPathComponent("verified", isDirectory: true)
+            .appendingPathComponent(key)
+    }
+
+    private func cleanRepositoryRevision(cwd: String) throws -> String? {
+        guard let status = try git(["status", "--porcelain=v1", "--untracked-files=all"], cwd: cwd),
+              status.isEmpty,
+              let revision = try git(["rev-parse", "HEAD"], cwd: cwd),
+              !revision.isEmpty else { return nil }
+        return revision
+    }
+
+    private func git(_ arguments: [String], cwd: String) throws -> String? {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", cwd] + arguments
+        process.standardOutput = output
+        process.standardError = Pipe()
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        return String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func safePath(_ value: String) -> String {
@@ -378,7 +513,13 @@ actor HandoffEngine {
             .replacingOccurrences(of: "\n```", with: "") + "\n"
     }
 
-    private func save(markdown: String, report: SessionScanReport, session: CodexSession) throws -> HandoffArtifact {
+    private func save(
+        markdown: String,
+        report: SessionScanReport,
+        session: CodexSession,
+        configurationKey: String,
+        maxTokens: Int
+    ) throws -> HandoffArtifact {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lilly/Handoffs/\(session.id)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -392,7 +533,9 @@ actor HandoffEngine {
             sourceModifiedAt: report.sourceModifiedAt,
             sourceDigest: report.fileDigest,
             createdAt: .now,
-            algorithmVersion: EvidenceReducer.version
+            algorithmVersion: EvidenceReducer.version,
+            configurationKey: configurationKey,
+            maxTokens: maxTokens
         )
         try JSONEncoder.pretty.encode(manifest).write(to: manifestURL, options: .atomic)
         return .init(
@@ -400,13 +543,21 @@ actor HandoffEngine {
             markdownURL: markdownURL,
             manifestURL: manifestURL,
             sourceThreadID: session.id,
-            sourceDigest: report.fileDigest
+            sourceDigest: report.fileDigest,
+            configurationKey: configurationKey,
+            maxTokens: maxTokens
         )
     }
 
     private func unique(_ values: [String]) -> [String] {
         var seen = Set<String>()
-        return values.filter { seen.insert($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()).inserted }
+        let latest = values.reversed().compactMap { value -> String? in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { return nil }
+            return String(trimmed.prefix(1_200))
+        }
+        .prefix(40)
+        return Array(latest.reversed())
     }
 
     private struct ChunkSummary: Codable, Sendable {
@@ -438,6 +589,13 @@ actor HandoffEngine {
         }
     }
 
+    private struct SummaryState: Codable, Sendable {
+        let scanGeneration: String
+        let sourcePath: String
+        let processedRecords: Int
+        let summaries: [ChunkSummary]
+    }
+
     private struct Verification: Codable, Sendable {
         let passed: Bool
         let issues: [String]
@@ -451,6 +609,8 @@ actor HandoffEngine {
         let sourceDigest: String
         let createdAt: Date
         let algorithmVersion: Int
+        let configurationKey: String?
+        let maxTokens: Int?
     }
 
     private static let summarySchema: JSONValue = objectSchema([
@@ -488,12 +648,17 @@ actor HandoffEngine {
 }
 
 struct EvidenceReducer: Sendable {
-    static let version = 2
+    struct Unit: Sendable {
+        let sourceLine: Int
+        let text: String
+    }
+
+    static let version = 3
     private let userBudget = 240_000
     private let assistantBudget = 120_000
     private let toolBudget = 180_000
 
-    func reduce(_ report: SessionScanReport) -> [String] {
+    func reduce(_ report: SessionScanReport) -> [Unit] {
         let user = report.messages
             .filter { $0.role == "user" }
             .map { messageCandidate($0, limit: 8_000, baseScore: 30_000) }
@@ -516,7 +681,7 @@ struct EvidenceReducer: Sendable {
             + select(Array(latestTools.values), budget: toolBudget)
         )
         .sorted { $0.sourceLine < $1.sourceLine }
-        .map(\.text)
+        .map { Unit(sourceLine: $0.sourceLine, text: $0.text) }
     }
 
     private func messageCandidate(
@@ -644,4 +809,8 @@ private extension JSONEncoder {
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }
+}
+
+private extension SHA256.Digest {
+    var hex: String { map { String(format: "%02x", $0) }.joined() }
 }

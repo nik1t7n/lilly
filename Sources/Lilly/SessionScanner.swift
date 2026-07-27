@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 struct SessionScanReport: Sendable {
-    struct Category: Identifiable, Hashable, Sendable {
+    struct Category: Identifiable, Hashable, Codable, Sendable {
         var id: String { name }
         let name: String
         var records: Int
@@ -31,6 +31,7 @@ struct SessionScanReport: Sendable {
 
     let sourcePath: String
     let sourceSize: Int64
+    let sourceInode: UInt64
     let sourceModifiedAt: Date
     let scannedAt: Date
     let totalRecords: Int
@@ -41,6 +42,7 @@ struct SessionScanReport: Sendable {
     let tools: [ToolCard]
     let evidenceStorePath: String
     let fileDigest: String
+    let scanGeneration: String
 }
 
 actor SessionScanner {
@@ -52,31 +54,49 @@ actor SessionScanner {
     private let maxRetainedText = 8_000
     private let redactor = SecretRedactor()
     private let isoDate = ISO8601DateFormatter()
+    private let cacheRoot: URL
+
+    init(cacheRoot: URL? = nil) {
+        self.cacheRoot = cacheRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lilly/ScanState", isDirectory: true)
+    }
 
     func scan(path: String, progress: Progress? = nil) async throws -> SessionScanReport {
         let url = URL(fileURLWithPath: path)
         let initial = try snapshot(url)
+        let saved = try? loadCheckpoint(path: path)
+        let checkpoint = try saved.flatMap { try canResume($0, url: url, snapshot: initial) ? $0 : nil }
+        if let checkpoint,
+           checkpoint.sourceSize == initial.size,
+           checkpoint.sourceModifiedAt == initial.modifiedAt {
+            await progress?(1, checkpoint.totalRecords)
+            return checkpoint.report(scannedAt: .now)
+        }
+
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let spill = try EvidenceSpillStore()
+        let spill = try checkpoint.map { try EvidenceSpillStore(path: $0.evidenceStorePath) }
+            ?? EvidenceSpillStore(root: cacheRoot.appendingPathComponent("Evidence", isDirectory: true))
 
         var buffer = Data()
         var skippingOversizedLine = false
         var oversizedBytes: Int64 = 0
         var oversizedPrefix = Data()
         var oversizedTail = ByteRingBuffer(capacity: oversizedFragmentBytes)
-        var processedBytes: Int64 = 0
-        var totalRecords = 0
-        var oversizedRecords = 0
-        let state = ScanAccumulator()
-        var digest = SHA256()
-        var lastProgressAt: Int64 = 0
+        let startOffset = checkpoint?.sourceSize ?? 0
+        try handle.seek(toOffset: UInt64(startOffset))
+        var processedBytes = startOffset
+        var totalRecords = checkpoint?.totalRecords ?? 0
+        var oversizedRecords = checkpoint?.oversizedRecords ?? 0
+        let state = checkpoint.map(ScanAccumulator.init) ?? ScanAccumulator()
+        var appendedDigest = SHA256()
+        var lastProgressAt = startOffset
 
         while true {
             try Task.checkCancellation()
             let chunk = try handle.read(upToCount: blockSize) ?? Data()
             guard !chunk.isEmpty else { break }
-            digest.update(data: chunk)
+            appendedDigest.update(data: chunk)
             processedBytes += Int64(chunk.count)
 
             for byte in chunk {
@@ -166,20 +186,30 @@ actor SessionScanner {
         let spilledMessages = try spill.top(SessionScanReport.Message.self, kind: "message", limit: 100)
         let spilledTools = try spill.top(SessionScanReport.ToolCard.self, kind: "tool", limit: 100)
         await progress?(1, totalRecords)
-        return SessionScanReport(
+        let appendedHash = appendedDigest.finalize().hex
+        let fileDigest = checkpoint.map {
+            SHA256.hash(data: Data("incremental-v3\0\($0.fileDigest)\0\(appendedHash)\0\(initial.size)".utf8)).hex
+        } ?? appendedHash
+        let retainedMessages = deduplicate(state.messages.values + spilledMessages + [state.latestCompacted].compactMap { $0 })
+        let retainedTools = deduplicateTools(state.tools.values + spilledTools)
+        let report = SessionScanReport(
             sourcePath: path,
             sourceSize: initial.size,
+            sourceInode: initial.inode,
             sourceModifiedAt: initial.modifiedAt,
             scannedAt: .now,
             totalRecords: totalRecords,
             oversizedRecords: oversizedRecords,
             redactions: state.redactions,
             categories: state.categories.values.sorted { $0.bytes > $1.bytes },
-            messages: deduplicate(state.messages.values + spilledMessages + [state.latestCompacted].compactMap { $0 }),
-            tools: deduplicateTools(state.tools.values + spilledTools),
+            messages: retainedMessages,
+            tools: retainedTools,
             evidenceStorePath: spill.path,
-            fileDigest: digest.finalize().map { String(format: "%02x", $0) }.joined()
+            fileDigest: fileDigest,
+            scanGeneration: checkpoint?.scanGeneration ?? UUID().uuidString
         )
+        try saveCheckpoint(.init(report: report, state: state, retainedMessages: retainedMessages, retainedTools: retainedTools), url: url)
+        return report
     }
 
     private func consume(
@@ -468,6 +498,59 @@ actor SessionScanner {
         return tools.filter { seen.insert($0.id).inserted }
     }
 
+    private func loadCheckpoint(path: String) throws -> ScanCheckpoint? {
+        let url = checkpointURL(path: path)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(ScanCheckpoint.self, from: Data(contentsOf: url))
+    }
+
+    private func saveCheckpoint(_ checkpoint: ScanCheckpoint, url: URL) throws {
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        var saved = checkpoint
+        saved.prefixDigest = try fingerprint(url: url, offset: 0, length: min(checkpoint.sourceSize, 4_096))
+        saved.boundaryDigest = try fingerprint(
+            url: url,
+            offset: max(0, checkpoint.sourceSize - 4_096),
+            length: min(checkpoint.sourceSize, 4_096)
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(saved).write(to: checkpointURL(path: checkpoint.sourcePath), options: .atomic)
+    }
+
+    private func canResume(
+        _ checkpoint: ScanCheckpoint,
+        url: URL,
+        snapshot: (size: Int64, inode: UInt64, modifiedAt: Date)
+    ) throws -> Bool {
+        guard checkpoint.version == ScanCheckpoint.version,
+              checkpoint.sourcePath == url.path,
+              checkpoint.sourceInode == snapshot.inode,
+              snapshot.size >= checkpoint.sourceSize,
+              snapshot.size > checkpoint.sourceSize || snapshot.modifiedAt == checkpoint.sourceModifiedAt,
+              FileManager.default.fileExists(atPath: checkpoint.evidenceStorePath) else { return false }
+        let prefix = try fingerprint(url: url, offset: 0, length: min(checkpoint.sourceSize, 4_096))
+        let boundary = try fingerprint(
+            url: url,
+            offset: max(0, checkpoint.sourceSize - 4_096),
+            length: min(checkpoint.sourceSize, 4_096)
+        )
+        return prefix == checkpoint.prefixDigest && boundary == checkpoint.boundaryDigest
+    }
+
+    private func checkpointURL(path: String) -> URL {
+        let key = SHA256.hash(data: Data(path.utf8)).hex
+        return cacheRoot.appendingPathComponent("v\(ScanCheckpoint.version)-\(key).json")
+    }
+
+    private func fingerprint(url: URL, offset: Int64, length: Int64) throws -> String {
+        guard length > 0 else { return SHA256.hash(data: Data()).hex }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        return SHA256.hash(data: try handle.read(upToCount: Int(length)) ?? Data()).hex
+    }
+
     private func snapshot(_ url: URL) throws -> (size: Int64, inode: UInt64, modifiedAt: Date) {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey])
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -479,20 +562,102 @@ actor SessionScanner {
         return (Int64(size), inode, modifiedAt)
     }
 
-    private final class ScanAccumulator: @unchecked Sendable {
+    fileprivate final class ScanAccumulator: @unchecked Sendable {
         var categories: [String: SessionScanReport.Category] = [:]
         var messages = BoundedEvidence<SessionScanReport.Message>(headLimit: 50, tailLimit: 450)
         var toolCalls: [String: ToolCall] = [:]
         var tools = BoundedEvidence<SessionScanReport.ToolCard>(headLimit: 25, tailLimit: 575)
         var latestCompacted: SessionScanReport.Message?
         var redactions = 0
+
+        convenience init(checkpoint: ScanCheckpoint) {
+            self.init()
+            categories = Dictionary(uniqueKeysWithValues: checkpoint.categories.map { ($0.name, $0) })
+            checkpoint.stateMessages.forEach { _ = messages.append($0) }
+            toolCalls = checkpoint.toolCalls
+            checkpoint.stateTools.forEach { _ = tools.append($0) }
+            latestCompacted = checkpoint.latestCompacted
+            redactions = checkpoint.redactions
+        }
     }
 
-    private struct ToolCall: Sendable {
+    fileprivate struct ToolCall: Codable, Sendable {
         let name: String
         let timestamp: Date?
         let input: String?
         let source: String
+    }
+}
+
+private struct ScanCheckpoint: Codable {
+    static let version = 3
+
+    let version: Int
+    let sourcePath: String
+    let sourceSize: Int64
+    let sourceInode: UInt64
+    let sourceModifiedAt: Date
+    let totalRecords: Int
+    let oversizedRecords: Int
+    let redactions: Int
+    let categories: [SessionScanReport.Category]
+    let stateMessages: [SessionScanReport.Message]
+    let stateTools: [SessionScanReport.ToolCard]
+    let toolCalls: [String: SessionScanner.ToolCall]
+    let latestCompacted: SessionScanReport.Message?
+    let retainedMessages: [SessionScanReport.Message]
+    let retainedTools: [SessionScanReport.ToolCard]
+    let evidenceStorePath: String
+    let fileDigest: String
+    let scanGeneration: String
+    var prefixDigest: String
+    var boundaryDigest: String
+
+    init(
+        report: SessionScanReport,
+        state: SessionScanner.ScanAccumulator,
+        retainedMessages: [SessionScanReport.Message],
+        retainedTools: [SessionScanReport.ToolCard]
+    ) {
+        version = Self.version
+        sourcePath = report.sourcePath
+        sourceSize = report.sourceSize
+        sourceInode = report.sourceInode
+        sourceModifiedAt = report.sourceModifiedAt
+        totalRecords = report.totalRecords
+        oversizedRecords = report.oversizedRecords
+        redactions = report.redactions
+        categories = report.categories
+        stateMessages = state.messages.values
+        stateTools = state.tools.values
+        toolCalls = state.toolCalls
+        latestCompacted = state.latestCompacted
+        self.retainedMessages = retainedMessages
+        self.retainedTools = retainedTools
+        evidenceStorePath = report.evidenceStorePath
+        fileDigest = report.fileDigest
+        scanGeneration = report.scanGeneration
+        prefixDigest = ""
+        boundaryDigest = ""
+    }
+
+    func report(scannedAt: Date) -> SessionScanReport {
+        .init(
+            sourcePath: sourcePath,
+            sourceSize: sourceSize,
+            sourceInode: sourceInode,
+            sourceModifiedAt: sourceModifiedAt,
+            scannedAt: scannedAt,
+            totalRecords: totalRecords,
+            oversizedRecords: oversizedRecords,
+            redactions: redactions,
+            categories: categories,
+            messages: retainedMessages,
+            tools: retainedTools,
+            evidenceStorePath: evidenceStorePath,
+            fileDigest: fileDigest,
+            scanGeneration: scanGeneration
+        )
     }
 }
 
@@ -560,4 +725,8 @@ private struct ByteRingBuffer {
         guard count == storage.count, nextIndex > 0 else { return Data(storage.prefix(count)) }
         return Data(storage[nextIndex...] + storage[..<nextIndex])
     }
+}
+
+private extension SHA256.Digest {
+    var hex: String { map { String(format: "%02x", $0) }.joined() }
 }

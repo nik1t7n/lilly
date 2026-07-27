@@ -46,19 +46,6 @@ struct ContentView: View {
                 )
             }
         }
-        .searchable(text: $model.searchInput, prompt: "Session, project, or phrase")
-        .toolbar {
-            ToolbarItemGroup {
-                Button { Task { await model.refresh() } } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(model.isLoading)
-                Button { openSettings() } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .keyboardShortcut(",", modifiers: .command)
-            }
-        }
         .frame(minWidth: 1120, minHeight: 680)
     }
 }
@@ -77,10 +64,30 @@ private struct SessionDashboard: View {
                 ErrorBanner(message: error) { model.errorMessage = nil }
             }
 
-            HStack(spacing: 10) {
-                Text(model.scope.title)
-                    .font(.title2.weight(.semibold))
-                Spacer()
+            Text(model.scope.title)
+                .font(.title2.weight(.semibold))
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("Search sessions", text: $model.searchInput)
+                            .textFieldStyle(.plain)
+                        if !model.searchInput.isEmpty {
+                            Button { model.searchInput = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Clear search")
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(width: 240, height: 30)
+                    .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    Spacer()
                 Picker("Project", selection: $model.projectFilter) {
                     Text("All projects").tag("")
                     ForEach(model.projects, id: \.self) { Text($0).tag($0) }
@@ -94,9 +101,12 @@ private struct SessionDashboard: View {
                 .labelsHidden()
                 .frame(width: 110)
                 .accessibilityLabel("Sort sessions")
-            }
+                }
+                .padding(12)
 
-            VStack(spacing: 0) {
+                Divider()
+                    .padding(.horizontal, 8)
+
                 SessionRowHeader()
                 if visibleSessions.isEmpty {
                     ContentUnavailableView(

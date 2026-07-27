@@ -376,10 +376,24 @@ final class AppModel: ObservableObject {
         handoffCurrent = 0
         handoffTotal = 0
         do {
-            try await appServer.start()
             guard selectedAnalysisModel != nil, !analysisReasoningEffort.isEmpty else {
                 throw LillyError.verification("Select an available analysis model and reasoning effort in Settings")
             }
+            if let artifact = try await handoffEngine.cachedArtifact(
+                report: report,
+                sessionID: session.id,
+                model: analysisModel,
+                effort: analysisReasoningEffort,
+                maxTokens: handoffTokenLimit
+            ) {
+                handoffArtifact = artifact
+                handoffMarkdown = artifact.markdown
+                currentTask = extractNextStep(from: artifact.markdown)
+                handoffPhase = .ready
+                scanReport = nil
+                return
+            }
+            try await appServer.start()
             let artifact = try await handoffEngine.generate(
                 report: report,
                 session: session,

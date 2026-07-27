@@ -7,11 +7,11 @@ final class EvidenceSpillStore: @unchecked Sendable {
     private var insertedCount = 0
     let path: String
 
-    init() throws {
-        let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    init(path existingPath: String? = nil, root customRoot: URL? = nil) throws {
+        let root = customRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lilly/Scans", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        path = root.appendingPathComponent("\(UUID().uuidString).sqlite").path
+        path = existingPath ?? root.appendingPathComponent("\(UUID().uuidString).sqlite").path
         var opened: OpaquePointer?
         guard sqlite3_open_v2(path, &opened, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
               let opened else { throw LillyError.database("could not create scan spill database") }
@@ -23,18 +23,19 @@ final class EvidenceSpillStore: @unchecked Sendable {
         PRAGMA cache_size=-1024;
         PRAGMA mmap_size=0;
         PRAGMA temp_store=FILE;
-        CREATE TABLE evidence (
+        CREATE TABLE IF NOT EXISTS evidence (
             kind TEXT NOT NULL,
             score INTEGER NOT NULL,
             source_line INTEGER NOT NULL,
             payload BLOB NOT NULL
         );
-        CREATE INDEX evidence_rank ON evidence(kind, score DESC, source_line DESC);
+        CREATE INDEX IF NOT EXISTS evidence_rank ON evidence(kind, score DESC, source_line DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS evidence_identity ON evidence(kind, source_line);
         BEGIN IMMEDIATE;
         """, nil, nil, nil) == SQLITE_OK else { throw error() }
         guard sqlite3_prepare_v2(
             database,
-            "INSERT INTO evidence(kind, score, source_line, payload) VALUES(?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO evidence(kind, score, source_line, payload) VALUES(?, ?, ?, ?)",
             -1,
             &insertStatement,
             nil
@@ -54,7 +55,7 @@ final class EvidenceSpillStore: @unchecked Sendable {
         sqlite3_bind_text(insertStatement, 1, kind, -1, LILLY_SQLITE_TRANSIENT)
         sqlite3_bind_int(insertStatement, 2, Int32(score))
         sqlite3_bind_int64(insertStatement, 3, Int64(sourceLine))
-        data.withUnsafeBytes { bytes in
+        _ = data.withUnsafeBytes { bytes in
             sqlite3_bind_blob(insertStatement, 4, bytes.baseAddress, Int32(bytes.count), LILLY_SQLITE_TRANSIENT)
         }
         guard sqlite3_step(insertStatement) == SQLITE_DONE else { throw error() }
