@@ -178,15 +178,12 @@ private struct SessionDetail: View {
                         .textSelection(.enabled)
                 }
 
-                VStack(spacing: 10) {
-                    LabeledContent("File size", value: session.fileSize?.lillyFileSize ?? "File missing")
-                    LabeledContent("Accumulated tokens", value: session.tokensUsed.formatted())
-                    LabeledContent("Model", value: session.model ?? "Not specified")
-                    LabeledContent("Reasoning", value: session.reasoningEffort ?? "Not specified")
-                    LabeledContent("Last activity", value: session.updatedAt.lillyRelative)
-                }
-                .padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                let severity = model.severity(for: session)
+                SessionHealthSummary(
+                    session: session,
+                    severity: severity,
+                    actionThreshold: model.actionBytes
+                )
 
                 let history = model.history(for: session.id)
                 if history.count > 1 {
@@ -211,11 +208,6 @@ private struct SessionDetail: View {
                         .accessibilityLabel("Session file growth over seven days")
                     }
                 }
-
-                let severity = model.severity(for: session)
-                Label(severity.title, systemImage: severity.symbol)
-                    .font(.headline)
-                    .foregroundStyle(severity == .action ? .red : severity == .warning ? .orange : .secondary)
 
                 if shouldShowPreview {
                     Text(session.preview)
@@ -321,6 +313,127 @@ private struct SessionDetail: View {
         let preview = session.preview.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !preview.isEmpty else { return false }
         return String(title.prefix(100)) != String(preview.prefix(100))
+    }
+}
+
+private struct SessionHealthSummary: View {
+    let session: CodexSession
+    let severity: SessionSeverity
+    let actionThreshold: Int64
+
+    private var statusColor: Color {
+        switch severity {
+        case .normal: .green
+        case .warning: .orange
+        case .action: .red
+        case .missing: .secondary
+        }
+    }
+
+    private var thresholdRatio: Double? {
+        guard let size = session.fileSize, actionThreshold > 0 else { return nil }
+        return Double(size) / Double(actionThreshold)
+    }
+
+    private var thresholdSummary: String {
+        guard let ratio = thresholdRatio else { return "Session file unavailable" }
+        if ratio >= 1 {
+            return "\(ratio.formatted(.number.precision(.fractionLength(1))))× the handoff threshold"
+        }
+        return "\((ratio * 100).formatted(.number.precision(.fractionLength(0))))% of the handoff threshold"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("SESSION SIZE")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .tracking(0.7)
+                    Text(session.fileSize?.lillyFileSize ?? "Unavailable")
+                        .font(.system(size: 34, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+
+                Spacer(minLength: 8)
+
+                Label(severity.title, systemImage: severity.symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(statusColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(statusColor.opacity(0.12), in: Capsule())
+            }
+
+            if let ratio = thresholdRatio {
+                VStack(alignment: .leading, spacing: 7) {
+                    ProgressView(value: min(ratio, 1))
+                        .tint(statusColor)
+                    HStack {
+                        Text(thresholdSummary)
+                        Spacer()
+                        Text(actionThreshold.lillyFileSize)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(thresholdSummary). Handoff threshold: \(actionThreshold.lillyFileSize)")
+            } else {
+                Text(thresholdSummary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible())],
+                alignment: .leading,
+                spacing: 16
+            ) {
+                SessionMetadata(symbol: "cpu", label: "Model", value: session.model ?? "Not specified")
+                SessionMetadata(symbol: "dial.medium", label: "Reasoning", value: session.reasoningEffort ?? "Not specified")
+                SessionMetadata(symbol: "number", label: "Tokens", value: session.tokensUsed.formatted())
+                SessionMetadata(symbol: "clock", label: "Last activity", value: session.updatedAt.lillyRelative)
+            }
+        }
+        .padding(20)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(.separator.opacity(0.45), lineWidth: 0.5)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct SessionMetadata: View {
+    let symbol: String
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: symbol)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.callout.weight(.medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
