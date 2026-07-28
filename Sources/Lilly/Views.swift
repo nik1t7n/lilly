@@ -5,20 +5,21 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             SessionDashboard()
-                .navigationTitle("Codex Sessions")
-                .navigationSplitViewColumnWidth(min: 580, ideal: 680, max: 860)
-        } detail: {
-            if let session = model.selectedSession {
-                SessionDetail(session: session)
-                    .navigationSplitViewColumnWidth(min: 380, ideal: 460, max: 620)
-            } else {
-                EmptySessionInspectorView()
+                .frame(minWidth: 580, maxWidth: .infinity)
+
+            Divider()
+
+            Group {
+                if let session = model.selectedSession {
+                    SessionDetail(session: session)
+                } else {
+                    EmptySessionInspectorView()
+                }
             }
+            .frame(width: 440)
         }
-        .navigationSplitViewStyle(.balanced)
-        .toolbar(removing: .sidebarToggle)
         .frame(minWidth: 1040, minHeight: 680)
     }
 }
@@ -526,13 +527,6 @@ private struct EmptySessionInspectorView: View {
             description: Text("Choose a session from the list to view size history, analyze context breakdown, and trigger safe handoffs.")
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-        }
-        .padding(18)
     }
 }
 
@@ -587,6 +581,7 @@ private struct SessionDetail: View {
                 .labelsHidden()
             }
             .padding(16)
+            .background(.regularMaterial)
 
             Divider()
 
@@ -602,16 +597,9 @@ private struct SessionDetail: View {
                         handoffTabContent
                     }
                 }
-                .padding(16)
+                .padding(18)
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-        }
-        .padding(18)
         .navigationTitle(session.projectName)
     }
 
