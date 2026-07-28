@@ -9,7 +9,7 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView()
                 .navigationTitle("Lilly")
-                .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 280)
+                .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 270)
         } content: {
             SessionDashboard()
                 .navigationTitle("Codex Sessions")
@@ -22,7 +22,7 @@ struct ContentView: View {
                 EmptySessionInspectorView()
             }
         }
-        .frame(minWidth: 1140, minHeight: 700)
+        .frame(minWidth: 1100, minHeight: 680)
     }
 }
 
@@ -74,24 +74,25 @@ private struct SidebarView: View {
                     Circle()
                         .fill(model.connectionState == .connected ? Color.green : Color.orange)
                         .frame(width: 8, height: 8)
-                        .shadow(color: (model.connectionState == .connected ? Color.green : Color.orange).opacity(0.5), radius: 3)
+                        .shadow(color: (model.connectionState == .connected ? Color.green : Color.orange).opacity(0.4), radius: 3)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(model.connectionState.label)
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
                         Text(model.account.detail)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     Button {
                         openSettings()
                     } label: {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(6)
                             .background(.quaternary.opacity(0.5), in: Circle())
@@ -100,11 +101,11 @@ private struct SidebarView: View {
                     .help("Settings (⌘,)")
                     .accessibilityLabel("Settings")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(.separator.opacity(0.3), lineWidth: 0.5)
                 }
             }
@@ -131,14 +132,15 @@ private struct SidebarRow: View {
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(badgeColor)
-                .frame(width: 20)
+                .frame(width: 18)
 
             Text(title)
                 .font(.callout.weight(.medium))
+                .lineLimit(1)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             if count > 0 {
                 Text("\(count)")
@@ -163,7 +165,7 @@ private struct SessionDashboard: View {
     var body: some View {
         let visibleSessions = model.visibleSessions
 
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             // Attention Hero Banner if critical sessions exist
             if let criticalSession = model.attentionSessions.max(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }),
                model.scope != .archive {
@@ -178,67 +180,55 @@ private struct SessionDashboard: View {
                 ErrorBanner(message: error) { model.errorMessage = nil }
             }
 
-            // Unified Toolbar: Search + Project Filter Chips + Sort Pills
-            VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    // Search bar
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.callout)
-                            .foregroundStyle(.tertiary)
-                        TextField("Search session, project or code...", text: $model.searchInput)
-                            .textFieldStyle(.plain)
-                            .font(.callout)
-                        if !model.searchInput.isEmpty {
-                            Button { model.searchInput = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Clear search")
+            // Controls Bar: Search, Project Selector, Sort
+            HStack(spacing: 10) {
+                // Search field
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                    TextField("Search sessions or code...", text: $model.searchInput)
+                        .textFieldStyle(.plain)
+                        .font(.callout)
+                    if !model.searchInput.isEmpty {
+                        Button { model.searchInput = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.tertiary)
                         }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(.separator.opacity(0.3), lineWidth: 0.5)
-                    }
-
-                    Spacer(minLength: 0)
-
-                    // Sort Segmented Picker
-                    Picker("Sort", selection: $model.sessionSort) {
-                        ForEach(SessionSort.allCases) { sort in
-                            Text(sort.title).tag(sort)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 220)
-                    .accessibilityLabel("Sort sessions")
-                }
-
-                // Horizontal Project Filter Chips
-                if !model.projects.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ProjectChip(title: "All Projects", isSelected: model.projectFilter.isEmpty) {
-                                model.projectFilter = ""
-                            }
-
-                            ForEach(model.projects, id: \.self) { proj in
-                                ProjectChip(title: proj, isSelected: model.projectFilter == proj) {
-                                    model.projectFilter = proj
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
                     }
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(.separator.opacity(0.3), lineWidth: 0.5)
+                }
+
+                // Project Dropdown Filter
+                Picker("Project", selection: $model.projectFilter) {
+                    Text("All Projects").tag("")
+                    ForEach(model.projects, id: \.self) { proj in
+                        Text(proj).tag(proj)
+                    }
+                }
+                .frame(width: 170)
+                .accessibilityLabel("Project filter")
+
+                // Sort Segmented Control
+                Picker("Sort", selection: $model.sessionSort) {
+                    ForEach(SessionSort.allCases) { sort in
+                        Text(sort.title).tag(sort)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 200)
+                .accessibilityLabel("Sort sessions")
             }
 
-            // Main Session List / Stream
+            // Main Table View
             VStack(spacing: 0) {
                 SessionRowHeader()
 
@@ -248,13 +238,13 @@ private struct SessionDashboard: View {
                     ContentUnavailableView(
                         "No matching sessions",
                         systemImage: "magnifyingglass",
-                        description: Text("Try adjusting search terms, project chips, or filters.")
+                        description: Text("Try adjusting search or project filters.")
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.vertical, 40)
+                    .padding(.vertical, 36)
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 6) {
+                        LazyVStack(spacing: 4) {
                             ForEach(visibleSessions, id: \.id) { session in
                                 SessionCardRow(
                                     session: session,
@@ -267,18 +257,18 @@ private struct SessionDashboard: View {
                                 }
                             }
                         }
-                        .padding(8)
+                        .padding(6)
                     }
                 }
             }
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(.separator.opacity(0.4), lineWidth: 0.5)
             }
 
-            // Footer Pagination & Monitoring Pulse
+            // Pagination Controls
             HStack(spacing: 12) {
                 Text(model.pageRange)
                     .font(.caption.monospacedDigit())
@@ -292,7 +282,7 @@ private struct SessionDashboard: View {
                     }
                     .disabled(model.currentPage == 0)
 
-                    Text("Page \((model.currentPage + 1).formatted()) / \(model.pageCount.formatted())")
+                    Text("Page \((model.currentPage + 1).formatted()) of \(model.pageCount.formatted())")
                         .font(.caption.monospacedDigit().weight(.medium))
                         .foregroundStyle(.secondary)
 
@@ -305,7 +295,7 @@ private struct SessionDashboard: View {
             }
             .padding(.horizontal, 4)
 
-            // Status Bar
+            // Live status footer
             HStack {
                 HStack(spacing: 6) {
                     Circle()
@@ -320,7 +310,7 @@ private struct SessionDashboard: View {
             .foregroundStyle(.tertiary)
             .padding(.horizontal, 4)
         }
-        .padding(20)
+        .padding(18)
     }
 }
 
@@ -331,103 +321,99 @@ private struct AttentionHeroBanner: View {
     let session: CodexSession
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: 14) {
             ZStack {
                 Circle()
                     .fill(Color.orange.opacity(0.18))
-                    .frame(width: 44, height: 44)
+                    .frame(width: 38, height: 38)
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.title2)
+                    .font(.callout)
                     .foregroundStyle(.orange)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
                     Text("CRITICAL SESSION SIZE")
                         .font(.caption2.weight(.bold))
-                        .tracking(0.8)
+                        .tracking(0.7)
                         .foregroundStyle(.orange)
 
-                    Text("· \(session.projectName)")
-                        .font(.caption.weight(.medium))
+                    Text("·")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+
+                    Text(session.projectName)
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 Text(session.title)
-                    .font(.headline)
+                    .font(.callout.weight(.semibold))
                     .lineLimit(1)
 
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Label(session.fileSize?.lillyFileSize ?? "—", systemImage: "internaldrive")
                     Text("Threshold: \(model.actionMegabytes.formatted()) MB")
                 }
-                .font(.caption)
+                .font(.caption2)
                 .foregroundStyle(.secondary)
             }
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
 
             Button {
                 model.selectedSessionID = session.id
                 Task { await model.scan(session) }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                     Text("Prepare Handoff")
                 }
-                .font(.callout.weight(.semibold))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color.orange, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.orange, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .shadow(color: Color.orange.opacity(0.3), radius: 4, y: 2)
+            .shadow(color: Color.orange.opacity(0.25), radius: 3, y: 1)
         }
-        .padding(16)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.orange.opacity(0.3), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.orange.opacity(0.25), lineWidth: 1)
         }
     }
 }
 
-// MARK: - Project Chip Filter
-
-private struct ProjectChip: View {
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(isSelected ? .semibold : .regular))
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .background(isSelected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Session List Row Card
+// MARK: - Table Rows & Headers
 
 private struct SessionRowHeader: View {
     var body: some View {
-        HStack(spacing: 16) {
-            Text("Session & Project").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Capacity").frame(width: 120, alignment: .leading)
-            Text("Size").frame(width: 75, alignment: .trailing)
-            Text("Updated").frame(width: 80, alignment: .trailing)
-            Text("Status").frame(width: 110, alignment: .center)
+        HStack(spacing: 14) {
+            Text("Session & Project")
+                .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+
+            Text("Capacity")
+                .frame(width: 110, alignment: .leading)
+
+            Text("Size")
+                .frame(width: 75, alignment: .trailing)
+
+            Text("Updated")
+                .frame(width: 80, alignment: .trailing)
+
+            Text("Status")
+                .frame(width: 90, alignment: .center)
         }
-        .font(.caption2.weight(.semibold))
+        .font(.caption2.weight(.bold))
         .foregroundStyle(.tertiary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 }
 
@@ -446,37 +432,41 @@ private struct SessionCardRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 16) {
-            // Title & Project
+        HStack(spacing: 14) {
+            // Column 1: Title + Project Badge + Optional Preview
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(session.title)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                        .foregroundStyle(isSelected ? .primary : .primary)
+                Text(session.title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
+                HStack(spacing: 6) {
                     Text(session.projectName)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
                         .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .foregroundStyle(.secondary)
-                }
 
-                if !session.preview.isEmpty {
-                    Text(session.preview)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if !session.preview.isEmpty && session.preview.lowercased() != session.title.lowercased() {
+                        Text(session.preview)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
 
-            // Capacity Progress Gauge
+            // Column 2: Capacity Gauge
             VStack(alignment: .leading, spacing: 3) {
                 ProgressView(value: min(capacityRatio, 1.0))
                     .tint(statusColor)
-                    .frame(height: 5)
+                    .frame(height: 4)
+
                 HStack {
                     Text("\(Int(min(capacityRatio, 1.0) * 100))%")
                         .font(.caption2.monospacedDigit())
@@ -484,25 +474,27 @@ private struct SessionCardRow: View {
                     Spacer()
                     if capacityRatio >= 1.0 {
                         Text("OVER THRESHOLD")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: 7, weight: .bold))
                             .foregroundStyle(.red)
                     }
                 }
             }
-            .frame(width: 120, alignment: .leading)
+            .frame(width: 110, alignment: .leading)
 
-            // File Size
+            // Column 3: File Size
             Text(session.fileSize?.lillyFileSize ?? "—")
-                .font(.callout.monospacedDigit().weight(.medium))
+                .font(.callout.monospacedDigit().weight(.semibold))
+                .lineLimit(1)
                 .frame(width: 75, alignment: .trailing)
 
-            // Updated time
+            // Column 4: Updated Time
             Text(session.updatedAt.lillyRelative)
                 .font(.caption)
+                .lineLimit(1)
                 .foregroundStyle(.secondary)
                 .frame(width: 80, alignment: .trailing)
 
-            // Status Badge / Quick Action Hover Button
+            // Column 5: Status Badge / Hover Quick Action
             ZStack {
                 if isHovering && severity >= .warning {
                     Button {
@@ -510,9 +502,9 @@ private struct SessionCardRow: View {
                         Task { await model.scan(session) }
                     } label: {
                         Text("Handoff")
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
                             .background(statusColor, in: Capsule())
                             .foregroundStyle(.white)
                     }
@@ -520,26 +512,27 @@ private struct SessionCardRow: View {
                     .transition(.scale.combined(with: .opacity))
                 } else {
                     Label(severity == .action ? "Critical" : severity.title, systemImage: severity.symbol)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(statusColor)
-                        .padding(.horizontal, 9)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(statusColor.opacity(0.12), in: Capsule())
                 }
             }
-            .frame(width: 110, alignment: .center)
+            .frame(width: 90, alignment: .center)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(rowBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(rowBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(isSelected ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(isSelected ? Color.accentColor.opacity(0.65) : .clear, lineWidth: 1.5)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: isHovering)
-        .animation(.easeOut(duration: 0.15), value: isSelected)
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(.easeOut(duration: 0.12), value: isSelected)
     }
 
     private var statusColor: Color {
@@ -553,7 +546,7 @@ private struct SessionCardRow: View {
 
     private var rowBackground: Color {
         if isSelected { return Color.accentColor.opacity(0.12) }
-        if isHovering { return Color.primary.opacity(0.05) }
+        if isHovering { return Color.primary.opacity(0.04) }
         return Color.clear
     }
 }
@@ -568,21 +561,21 @@ private struct SessionMonitoringHeader: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(model.connectionState == .connected ? Color.green : Color.orange)
                         .frame(width: 7, height: 7)
                     Text("CODEX SESSION MONITOR")
                         .font(.caption2.weight(.bold))
-                        .tracking(0.8)
+                        .tracking(0.7)
                         .foregroundStyle(.secondary)
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(activeCount.formatted())
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
                         .monospacedDigit()
                     Text("active sessions tracking")
                         .font(.headline)
@@ -592,32 +585,32 @@ private struct SessionMonitoringHeader: View {
 
             Spacer()
 
-            HStack(spacing: 24) {
+            HStack(spacing: 20) {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(model.attentionSessions.count.formatted())
-                        .font(.title2.weight(.bold).monospacedDigit())
+                        .font(.title3.weight(.bold).monospacedDigit())
                         .foregroundStyle(model.attentionSessions.isEmpty ? Color.secondary : Color.orange)
                     Text("Need Attention")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
 
-                Divider().frame(height: 32)
+                Divider().frame(height: 28)
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(model.totalActiveBytes.lillyFileSize)
-                        .font(.title2.weight(.bold).monospacedDigit())
+                        .font(.title3.weight(.bold).monospacedDigit())
                     Text("Total Storage")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
@@ -651,9 +644,9 @@ private struct SessionDetail: View {
     var body: some View {
         VStack(spacing: 0) {
             // Header Inspector Card
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(session.title)
                             .font(.title3.weight(.bold))
                             .lineLimit(2)
@@ -671,8 +664,8 @@ private struct SessionDetail: View {
                     Label(severity == .action ? "Critical Handoff" : severity.title, systemImage: severity.symbol)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(severity == .action ? .red : severity == .warning ? .orange : .green)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
                         .background((severity == .action ? Color.red : severity == .warning ? Color.orange : Color.green).opacity(0.12), in: Capsule())
                 }
 
@@ -684,14 +677,14 @@ private struct SessionDetail: View {
                 }
                 .pickerStyle(.segmented)
             }
-            .padding(18)
+            .padding(16)
             .background(.regularMaterial)
 
             Divider()
 
             // Scrollable Content per Tab
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     switch inspectorTab {
                     case .overview:
                         overviewTabContent
@@ -701,7 +694,7 @@ private struct SessionDetail: View {
                         handoffTabContent
                     }
                 }
-                .padding(20)
+                .padding(18)
             }
         }
         .navigationTitle(session.projectName)
@@ -774,12 +767,12 @@ private struct SessionDetail: View {
                         }
                     }
                 }
-                .frame(height: 160)
+                .frame(height: 150)
             }
-            .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(14)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(.separator.opacity(0.4), lineWidth: 0.5)
             }
         }
@@ -795,9 +788,9 @@ private struct SessionDetail: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(6)
             }
-            .padding(14)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
 
         // Prepare Handoff Action CTA
@@ -810,7 +803,7 @@ private struct SessionDetail: View {
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
@@ -827,8 +820,8 @@ private struct SessionDetail: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(14)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
 
         if let report = model.scanReport, report.sourcePath == session.rolloutPath {
@@ -866,7 +859,7 @@ private struct SessionDetail: View {
     @ViewBuilder
     private var handoffTabContent: some View {
         if model.handoffPhase == .ready, !model.handoffMarkdown.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Verified Context Handoff")
                         .font(.headline)
@@ -883,19 +876,19 @@ private struct SessionDetail: View {
 
                 TextEditor(text: $model.handoffMarkdown)
                     .font(.body.monospaced())
-                    .frame(minHeight: 260)
+                    .frame(minHeight: 240)
                     .padding(6)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.separator))
+                    .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
 
                 Text("Current Active Goal / Task")
                     .font(.headline)
 
                 TextEditor(text: $model.currentTask)
-                    .frame(minHeight: 80)
+                    .frame(minHeight: 70)
                     .padding(6)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.separator))
+                    .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
 
                 if model.rolloverPhase == .idle {
                     Button {
@@ -907,7 +900,7 @@ private struct SessionDetail: View {
                                 .font(.headline)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 7)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.green)
@@ -918,15 +911,15 @@ private struct SessionDetail: View {
                         Text(model.rolloverPhase.rawValue)
                             .font(.callout.weight(.medium))
                     }
-                    .padding(12)
+                    .padding(10)
                     .frame(maxWidth: .infinity)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
         }
 
         if let receipt = model.rolloverReceipt {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 Label("New Clean Session Created!", systemImage: "checkmark.circle.fill")
                     .font(.headline)
                     .foregroundStyle(.green)
@@ -952,10 +945,10 @@ private struct SessionDetail: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .padding(16)
-            .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(14)
+            .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(.green.opacity(0.3), lineWidth: 1)
             }
         }
@@ -984,12 +977,12 @@ private struct ErrorBanner: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 11) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(.red)
-                .font(.title3)
+                .font(.callout)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(message.hasPrefix("Handoff verification failed") ? "Handoff needs correction" : "Lilly needs attention")
                     .font(.callout.weight(.semibold))
                 Text(message.replacingOccurrences(of: "Handoff verification failed: ", with: ""))
@@ -1008,10 +1001,10 @@ private struct ErrorBanner: View {
             .foregroundStyle(.secondary)
             .help("Dismiss")
         }
-        .padding(12)
-        .background(.red.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(10)
+        .background(.red.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(.red.opacity(0.18), lineWidth: 0.5)
         }
         .help(message)
@@ -1046,15 +1039,15 @@ private struct SessionHealthSummary: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("SESSION SIZE")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
                         .tracking(0.7)
                     Text(session.fileSize?.lillyFileSize ?? "Unavailable")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
@@ -1064,13 +1057,13 @@ private struct SessionHealthSummary: View {
                 Label(severity.title, systemImage: severity.symbol)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(statusColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
                     .background(statusColor.opacity(0.12), in: Capsule())
             }
 
             if let ratio = thresholdRatio {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     ProgressView(value: min(ratio, 1))
                         .tint(statusColor)
                     HStack {
@@ -1090,9 +1083,9 @@ private struct SessionHealthSummary: View {
             Divider()
 
             LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())],
+                columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())],
                 alignment: .leading,
-                spacing: 14
+                spacing: 12
             ) {
                 SessionMetadata(symbol: "cpu", label: "Model", value: session.model ?? "Not specified")
                 SessionMetadata(symbol: "dial.medium", label: "Reasoning", value: session.reasoningEffort ?? "Not specified")
@@ -1100,10 +1093,10 @@ private struct SessionHealthSummary: View {
                 SessionMetadata(symbol: "clock", label: "Last activity", value: session.updatedAt.lillyRelative)
             }
         }
-        .padding(18)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
@@ -1115,11 +1108,11 @@ private struct SessionMetadata: View {
     let value: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: symbol)
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .frame(width: 18)
+                .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
@@ -1140,17 +1133,17 @@ private struct ScanSummary: View {
     let report: SessionScanReport
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Label("ANALYSIS COMPLETE", systemImage: "checkmark.circle.fill")
                         .font(.caption2.weight(.bold))
                         .tracking(0.6)
                         .foregroundStyle(.green)
                     Text("Context Composition")
-                        .font(.title3.weight(.bold))
-                    Text("Lilly keeps the useful evidence and removes repeated technical history.")
-                        .font(.callout)
+                        .font(.headline)
+                    Text("Lilly keeps useful evidence and strips telemetry.")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 12)
@@ -1165,22 +1158,22 @@ private struct ScanSummary: View {
 
             HStack(spacing: 0) {
                 AnalysisMetric(value: report.messages.count.formatted(), label: "Messages", symbol: "text.bubble")
-                Divider().frame(height: 36).padding(.horizontal, 14)
+                Divider().frame(height: 32).padding(.horizontal, 12)
                 AnalysisMetric(value: report.tools.count.formatted(), label: "Tool events", symbol: "wrench.and.screwdriver")
-                Divider().frame(height: 36).padding(.horizontal, 14)
+                Divider().frame(height: 32).padding(.horizontal, 12)
                 AnalysisMetric(value: report.redactions.formatted(), label: "Secrets hidden", symbol: "eye.slash")
             }
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 ForEach(report.categories.prefix(6)) { category in
                     StorageCategoryRow(category: category, totalBytes: report.sourceSize)
                 }
             }
         }
-        .padding(18)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
@@ -1192,9 +1185,9 @@ private struct AnalysisMetric: View {
     let symbol: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Label(label, systemImage: symbol)
-                .font(.caption)
+                .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.headline.monospacedDigit())
@@ -1224,12 +1217,12 @@ private struct StorageCategoryRow: View {
     }
 
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 4) {
             HStack {
-                Text(title).lineLimit(1).font(.callout)
+                Text(title).lineLimit(1).font(.caption)
                 Spacer()
                 Text(category.bytes.lillyFileSize)
-                    .font(.caption.monospacedDigit())
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             ProgressView(value: fraction)
@@ -1260,7 +1253,7 @@ private struct HandoffProgressCard: View {
         return switch phase {
         case .preparing: "Selecting high-signal evidence"
         case .synthesizing: "Composing one coherent handoff"
-        case .verifying: "Checking claims against the repository"
+        case .verifying: "Checking claims against repository"
         case .repairing: "Correcting discrepancies found by verifier"
         case .saving: "Saving verified handoff"
         default: phase.rawValue
@@ -1268,10 +1261,10 @@ private struct HandoffProgressCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
                 ZStack {
-                    Circle().fill(.tint.opacity(0.12)).frame(width: 36, height: 36)
+                    Circle().fill(.tint.opacity(0.12)).frame(width: 32, height: 32)
                     ProgressView().controlSize(.small)
                 }
 
@@ -1279,7 +1272,7 @@ private struct HandoffProgressCard: View {
                     Text("Building Context Handoff")
                         .font(.headline)
                     Text(detail)
-                        .font(.callout)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
@@ -1287,7 +1280,7 @@ private struct HandoffProgressCard: View {
 
                 if phase == .summarizing, total > 1 {
                     Text("\(current) / \(total)")
-                        .font(.callout.monospacedDigit())
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -1297,7 +1290,7 @@ private struct HandoffProgressCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Capsule()
                             .fill(index <= step ? Color.accentColor : Color.secondary.opacity(0.2))
-                            .frame(height: 4)
+                            .frame(height: 3.5)
                         Text(title)
                             .font(.caption2.weight(index == step ? .bold : .regular))
                             .foregroundStyle(index <= step ? .primary : .tertiary)
@@ -1305,10 +1298,10 @@ private struct HandoffProgressCard: View {
                 }
             }
         }
-        .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
