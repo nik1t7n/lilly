@@ -35,11 +35,20 @@ install -m 644 "$project_dir/Resources/Info.plist" "$app_dir/Contents/Info.plist
 install -m 644 "$project_dir/Resources/AppIcon.icns" "$app_dir/Contents/Resources/AppIcon.icns"
 install -m 644 "$project_dir/LICENSE" "$app_dir/Contents/Resources/LICENSE.txt"
 install -m 644 "$project_dir/NOTICE" "$app_dir/Contents/Resources/NOTICE.txt"
+install -m 644 "$project_dir/Resources/LillyReleaseSigners" "$app_dir/Contents/Resources/LillyReleaseSigners"
+install -m 755 "$project_dir/Scripts/source-update.sh" "$app_dir/Contents/Resources/source-update.sh"
 install -m 644 "$sparkle_license" "$app_dir/Contents/Resources/ThirdPartyLicenses/Sparkle-LICENSE.txt"
 ditto "$sparkle_source" "$app_dir/Contents/Frameworks/Sparkle.framework"
 
 plutil -replace CFBundleShortVersionString -string "$version" "$app_dir/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$build_number" "$app_dir/Contents/Info.plist"
+if [[ $identity == "-" ]]; then
+    plutil -replace LillyUpdateChannel -string source "$app_dir/Contents/Info.plist"
+    plutil -replace SUEnableAutomaticChecks -bool false "$app_dir/Contents/Info.plist"
+else
+    plutil -replace LillyUpdateChannel -string sparkle "$app_dir/Contents/Info.plist"
+    plutil -replace SUEnableAutomaticChecks -bool true "$app_dir/Contents/Info.plist"
+fi
 if ! otool -l "$app_dir/Contents/MacOS/Lilly" | grep -Fq '@executable_path/../Frameworks'; then
     install_name_tool -add_rpath '@executable_path/../Frameworks' "$app_dir/Contents/MacOS/Lilly"
 fi

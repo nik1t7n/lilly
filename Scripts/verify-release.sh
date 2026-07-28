@@ -19,6 +19,14 @@ plist="$app/Contents/Info.plist"
     echo "Unexpected Sparkle public key" >&2
     exit 1
 }
+channel=$(plutil -extract LillyUpdateChannel raw "$plist")
+if [[ ${LILLY_REQUIRE_DISTRIBUTION_SIGNATURE:-0} == 1 ]]; then
+    [[ $channel == sparkle ]] || { echo "Developer ID builds must use the Sparkle channel" >&2; exit 1; }
+else
+    [[ $channel == source ]] || { echo "Source builds must use the source update channel" >&2; exit 1; }
+    [[ -x $app/Contents/Resources/source-update.sh ]] || { echo "Source updater is missing" >&2; exit 1; }
+    [[ -f $app/Contents/Resources/LillyReleaseSigners ]] || { echo "Release signer list is missing" >&2; exit 1; }
+fi
 
 codesign --verify --strict --verbose=2 "$app"
 if [[ ${LILLY_REQUIRE_DISTRIBUTION_SIGNATURE:-0} == 1 ]]; then

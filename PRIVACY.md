@@ -35,7 +35,7 @@ Lilly never edits, archives, or deletes an existing Codex session. Creating a co
 
 ## Updates
 
-Sparkle checks the public GitHub release feed for Lilly version metadata and downloads updates from GitHub when the user accepts an update. Session content is never included in update traffic.
+Source builds check public GitHub tag metadata at most once a day. If the user accepts an update, Lilly downloads the exact signed source tag into a temporary directory, verifies it, runs local tests, and rebuilds the app. Developer ID builds use Sparkle's signed GitHub release feed instead. Session content is never included in update traffic.
 
 ## Removing Lilly data
 

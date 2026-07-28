@@ -4,9 +4,12 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-07-28
+
 ### Added
 
-- Sparkle 2 signed update support with automatic daily checks and a manual update command.
+- Verified source updates from signed SemVer tags, with isolated builds, real tests, one rollback copy, and an AI Agent handoff instruction.
+- Sparkle 2 support for future Developer ID distributions.
 - Developer ID, notarization, DMG, ZIP, appcast, checksum, and provenance release pipeline.
 - Public privacy, security, architecture, contribution, and release documentation.
 - Scan-path validation for session files inside the active Codex home.
@@ -28,5 +31,6 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 - Browser and device-code authentication delegated to the Codex App Server.
 - Light, dark, and system themes, menu-bar status, notifications, and launch-at-login support.
 
-[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/nik1t7n/lilly/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nik1t7n/lilly/releases/tag/v0.1.0

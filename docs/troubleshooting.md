@@ -22,7 +22,7 @@ Use **Device Code** in Settings, open the displayed URL on the preferred browser
 
 ## Update checks fail
 
-Confirm the Mac can reach GitHub Releases and that the installed build is an official notarized release. Ad-hoc source builds are useful for development but are not a substitute for the public signing chain.
+Confirm the Mac can reach GitHub and has Git plus Xcode's Swift toolchain installed. Source updates accept only annotated release tags whose SSH signature matches `Resources/LillyReleaseSigners`; an unsigned or mismatched tag is rejected before any build or replacement. The detailed build log is at `~/Library/Logs/Lilly/source-update.log`.
 
 ## A Codex session says its rollout file is missing
 

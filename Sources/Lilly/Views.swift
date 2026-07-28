@@ -1719,13 +1719,34 @@ struct SettingsView: View {
                     get: { updater.automaticallyChecksForUpdates },
                     set: { updater.automaticallyChecksForUpdates = $0 }
                 ))
-                HStack {
-                    Text("Signed updates are checked once a day.")
+                if updater.isSourceBuild {
+                    Text(updater.sourceStatus)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Check Now") { updater.checkForUpdates() }
-                        .disabled(!updater.canCheckForUpdates)
+                    HStack {
+                        if updater.isChecking || updater.isInstalling {
+                            ProgressView().controlSize(.small)
+                        }
+                        if updater.sourceUpdateAvailable {
+                            Button(updater.isInstalling ? "Updating…" : "Update Now") {
+                                updater.installSourceUpdate(hasActiveWorkflows: !model.runningWorkflows.isEmpty)
+                            }
+                            .disabled(updater.isInstalling || !model.runningWorkflows.isEmpty)
+                        }
+                        Button("Copy AI Agent Instruction") { updater.copyAIUpdateInstruction() }
+                        Spacer()
+                        Button("Check Now") { updater.checkForUpdates() }
+                            .disabled(!updater.canCheckForUpdates)
+                    }
+                } else {
+                    HStack {
+                        Text("Signed updates are checked once a day.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Check Now") { updater.checkForUpdates() }
+                            .disabled(!updater.canCheckForUpdates)
+                    }
                 }
             }
         }

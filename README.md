@@ -50,7 +50,7 @@ The result is a new Codex session that can continue the work without carrying th
 - **Incremental work.** Reuse deterministic scans and summaries when a session is unchanged; process only the appended tail when it grows.
 - **Background progress.** Leave the window or inspect another session while active scans and handoffs continue.
 - **Use your Codex account.** Choose from the models and reasoning efforts available to that account.
-- **Native macOS experience.** SwiftUI interface, light and dark themes, menu bar status, notifications, and signed in-app updates.
+- **Native macOS experience.** SwiftUI interface, light and dark themes, menu bar status, notifications, and verified source updates.
 
 ## Your data stays under your control
 
@@ -65,30 +65,30 @@ Lilly is local-first and has no developer analytics, telemetry, advertising SDK,
 
 Read the exact data contract in [PRIVACY.md](PRIVACY.md) and the trust boundaries in [the threat model](docs/threat-model.md).
 
-## Install
+## Install from source
 
 Lilly currently targets Apple Silicon Macs running macOS 14 or newer. You also need the Codex desktop app or Codex CLI installed and signed in.
-
-1. Download the latest `Lilly-<version>.dmg` from [GitHub Releases](https://github.com/nik1t7n/lilly/releases).
-2. Drag Lilly to Applications.
-3. Open Lilly and connect to Codex. Browser and device-code sign-in are delegated to Codex itself.
-4. Choose your warning and handoff thresholds in Settings.
-
-Lilly checks a signed Sparkle feed once a day. Automatic installation is opt-in; **Check for Updates…** is always available from the app menu.
-
-> Lilly is currently preparing for its first public preview. Until a notarized release appears on GitHub Releases, build from source rather than downloading binaries from another source.
-
-## Build from source
 
 ```bash
 git clone https://github.com/nik1t7n/lilly.git
 cd lilly
-swift package resolve
-./Scripts/build-app.sh release
-open build/Lilly.app
+latest_tag=$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+git -c gpg.format=ssh \
+    -c gpg.ssh.allowedSignersFile=Resources/LillyReleaseSigners \
+    verify-tag "$latest_tag"
+git checkout --detach "$latest_tag"
+./Scripts/install-from-source.sh
 ```
 
-Local builds are ad-hoc signed. Public releases use Developer ID signing, Apple notarization, stapling, Sparkle Ed25519 signatures, checksums, and GitHub provenance attestations.
+The script resolves dependencies, runs the real test suite, builds Lilly, verifies the bundle, and installs a single `/Applications/Lilly.app`. Source builds are ad-hoc signed, so macOS may ask you to confirm the first launch in **System Settings → Privacy & Security**.
+
+### Give this instruction to your AI Agent
+
+> Install the latest signed Lilly source release from https://github.com/nik1t7n/lilly. Clone it into a temporary folder, select the newest SemVer tag, verify the annotated tag with `Resources/LillyReleaseSigners` using `git verify-tag` and the SSH signing backend, check out that exact tag, then run `./Scripts/install-from-source.sh`. Keep only `/Applications/Lilly.app`, do not modify any existing project checkout, and report the tag signature, tests, bundle verification, install, and launch results. Fail explicitly if any verification fails.
+
+Source builds check signed Git tags once a day. When an update is available, Lilly can verify, test, rebuild, replace the app, and keep one rollback copy outside Applications. You can also copy the same safe update instruction for your AI Agent from Settings.
+
+Future notarized builds will use Developer ID signing, Apple notarization, and Sparkle without changing the source channel.
 
 ## Philosophy
 
