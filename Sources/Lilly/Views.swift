@@ -5,11 +5,9 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        HStack(spacing: 0) {
+        HSplitView {
             SessionDashboard()
-                .frame(minWidth: 580, maxWidth: .infinity)
-
-            Divider()
+                .frame(minWidth: 520, idealWidth: 650, maxWidth: .infinity)
 
             Group {
                 if let session = model.selectedSession {
@@ -18,7 +16,7 @@ struct ContentView: View {
                     EmptySessionInspectorView()
                 }
             }
-            .frame(width: 440)
+            .frame(minWidth: 380, idealWidth: 440, maxWidth: 650)
         }
         .frame(minWidth: 1040, minHeight: 680)
     }
