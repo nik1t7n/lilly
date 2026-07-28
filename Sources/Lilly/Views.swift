@@ -526,6 +526,7 @@ private struct SessionDetailModal: View {
 
     @State private var inspectorTab: InspectorTab = .overview
     @State private var isHandoffExpanded = true
+    @State private var isGoalExpanded = true
 
     private enum InspectorTab: String, CaseIterable, Identifiable {
         case overview = "Overview"
@@ -763,7 +764,7 @@ private struct SessionDetailModal: View {
     private var handoffTabContent: some View {
         if model.handoffPhase == .ready, !model.handoffMarkdown.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
+                HStack(spacing: 6) {
                     Button {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
                             isHandoffExpanded.toggle()
@@ -780,6 +781,11 @@ private struct SessionDetailModal: View {
                         }
                     }
                     .buttonStyle(.plain)
+
+                    Image(systemName: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .help("Очищенный от лишней телеметрии итоговый документ контекста. Содержит ключевые решения, код и факты из текущей сессии для передачи в новую сессию.")
 
                     Spacer()
 
@@ -804,15 +810,39 @@ private struct SessionDetailModal: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                Text("Current Active Goal / Task")
-                    .font(.headline)
+                HStack(spacing: 6) {
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            isGoalExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(isGoalExpanded ? 90 : 0))
 
-                TextEditor(text: $model.currentTask)
-                    .frame(minHeight: 70)
-                    .padding(6)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
+                            Text("Current Active Goal / Task")
+                                .font(.headline)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Image(systemName: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .help("Текущая активная задача или цель. При переносе контекста эта цель станет первичной инструкцией в начале новой чистой Codex-сессии.")
+                }
+
+                if isGoalExpanded {
+                    TextEditor(text: $model.currentTask)
+                        .frame(minHeight: 70, maxHeight: 150)
+                        .padding(6)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
 
                 if model.rolloverPhase == .idle {
                     InteractiveActionButton(
