@@ -308,6 +308,7 @@ enum LillyError: LocalizedError, Sendable {
     case invalidResponse(String)
     case database(String)
     case fileChanged
+    case unsafeSessionPath
     case activeTurn
     case verification(String)
 
@@ -319,6 +320,7 @@ enum LillyError: LocalizedError, Sendable {
         case .invalidResponse(let message): "Invalid Codex response: \(message)"
         case .database(let message): "Could not read local sessions: \(message)"
         case .fileChanged: "The session changed during analysis. Scan it again."
+        case .unsafeSessionPath: "Lilly only reads Codex session files inside CODEX_HOME."
         case .activeTurn: "Codex is still working in this session."
         case .verification(let message): "Handoff verification failed: \(message)"
         }

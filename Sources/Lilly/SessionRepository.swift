@@ -31,7 +31,9 @@ actor SessionRepository {
 
         var sessions: [CodexSession] = []
         while sqlite3_step(statement) == SQLITE_ROW {
-            let rolloutPath = text(statement, 1)
+            guard let rolloutPath = try? SessionPathPolicy.validatedPath(text(statement, 1), codexHome: codexHome) else {
+                continue
+            }
             let updatedAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, 3))
             let fileState = fileState(path: rolloutPath, updatedAt: updatedAt)
             sessions.append(CodexSession(

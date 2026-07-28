@@ -69,13 +69,19 @@ actor CodexAppServer {
                 "clientInfo": .object([
                     "name": .string("Lilly"),
                     "title": .string("Lilly for Codex"),
-                    "version": .string("0.1.0")
+                    "version": .string(Self.clientVersion)
                 ]),
-                "capabilities": .object(["experimentalApi": .bool(true)])
+                "capabilities": .object([:])
             ])
         )
         codexHome = initialized["codexHome"]?.stringValue
         try send(RPCRequest(id: nil, method: "initialized", params: .object([:])))
+    }
+
+    private static var clientVersion: String {
+        let marketing = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        return "\(marketing) (\(build))"
     }
 
     func account(refreshToken: Bool = false) async throws -> JSONValue {

@@ -2,4 +2,4 @@
 build/
 .swiftpm/
 .DS_Store
-
+Assets/IconConcepts/*.png

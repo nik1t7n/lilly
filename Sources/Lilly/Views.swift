@@ -1590,6 +1590,7 @@ struct MenuBarView: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var updater: UpdaterController
     @State private var showSignOutConfirmation = false
 
     var body: some View {
@@ -1710,6 +1711,21 @@ struct SettingsView: View {
                     let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                         .appendingPathComponent("Lilly", isDirectory: true)
                     NSWorkspace.shared.activateFileViewerSelecting([root])
+                }
+            }
+
+            Section("Updates") {
+                Toggle("Automatically check for updates", isOn: Binding(
+                    get: { updater.automaticallyChecksForUpdates },
+                    set: { updater.automaticallyChecksForUpdates = $0 }
+                ))
+                HStack {
+                    Text("Signed updates are checked once a day.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check Now") { updater.checkForUpdates() }
+                        .disabled(!updater.canCheckForUpdates)
                 }
             }
         }

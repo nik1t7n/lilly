@@ -1,6 +1,24 @@
 import CryptoKit
 import Foundation
 
+enum SessionPathPolicy {
+    static func validatedPath(_ path: String, codexHome: String) throws -> String {
+        let candidate = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+        guard candidate.pathExtension == "jsonl" else { throw LillyError.unsafeSessionPath }
+
+        let home = URL(fileURLWithPath: codexHome, isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let allowedRoots = ["sessions", "archived_sessions"].map {
+            home.appendingPathComponent($0, isDirectory: true).path + "/"
+        }
+        guard allowedRoots.contains(where: { candidate.path.hasPrefix($0) }) else {
+            throw LillyError.unsafeSessionPath
+        }
+        return candidate.path
+    }
+}
+
 struct SessionScanReport: Sendable {
     struct Category: Identifiable, Hashable, Codable, Sendable {
         var id: String { name }

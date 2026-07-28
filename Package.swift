@@ -8,11 +8,17 @@ let package = Package(
     products: [
         .executable(name: "Lilly", targets: ["Lilly"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.2")
+    ],
     targets: [
         .systemLibrary(name: "CSQLite"),
         .executableTarget(
             name: "Lilly",
-            dependencies: ["CSQLite"],
+            dependencies: [
+                "CSQLite",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             linkerSettings: [
                 .linkedFramework("CoreServices"),
                 .linkedFramework("ServiceManagement"),
@@ -22,4 +28,3 @@ let package = Package(
         .testTarget(name: "LillyTests", dependencies: ["Lilly"])
     ]
 )
-

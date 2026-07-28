@@ -2,6 +2,38 @@ import XCTest
 @testable import Lilly
 
 final class JSONValueTests: XCTestCase {
+    private func realCodexHome() throws -> String {
+        guard ProcessInfo.processInfo.environment["LILLY_RUN_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("Set LILLY_RUN_INTEGRATION_TESTS=1 to run tests against a real local Codex installation.")
+        }
+        return ProcessInfo.processInfo.environment["CODEX_HOME"]
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path
+    }
+
+    func testSessionPathPolicyRejectsFilesOutsideCodexHome() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let sessions = root.appendingPathComponent("sessions", isDirectory: true)
+        let outsideRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let outside = outsideRoot.appendingPathComponent("outside.jsonl")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideRoot, withIntermediateDirectories: true)
+        try Data().write(to: outside)
+        let symlink = sessions.appendingPathComponent("linked.jsonl")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: outside)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outsideRoot)
+        }
+
+        XCTAssertEqual(
+            try SessionPathPolicy.validatedPath(sessions.appendingPathComponent("rollout.jsonl").path, codexHome: root.path),
+            sessions.appendingPathComponent("rollout.jsonl").path
+        )
+        XCTAssertThrowsError(try SessionPathPolicy.validatedPath(outside.path, codexHome: root.path))
+        XCTAssertThrowsError(try SessionPathPolicy.validatedPath(symlink.path, codexHome: root.path))
+        XCTAssertThrowsError(try SessionPathPolicy.validatedPath(sessions.appendingPathComponent("rollout.txt").path, codexHome: root.path))
+    }
+
     func testRoundTrip() throws {
         let value: JSONValue = .object([
             "thread": .object(["id": .string("abc")]),
@@ -14,6 +46,7 @@ final class JSONValueTests: XCTestCase {
     }
 
     func testRealCodexConnectionAndStateDBList() async throws {
+        _ = try realCodexHome()
         let server = CodexAppServer()
         try await server.start()
         let account = try await server.account()
@@ -31,8 +64,9 @@ final class JSONValueTests: XCTestCase {
     }
 
     func testScannerOnSmallestRealSession() async throws {
+        let codexHome = try realCodexHome()
         let repository = SessionRepository()
-        let sessions = try await repository.load(codexHome: "/Users/nik1t7n/.codex")
+        let sessions = try await repository.load(codexHome: codexHome)
         let session = try XCTUnwrap(
             sessions.filter { ($0.fileSize ?? 0) > 0 }.min { ($0.fileSize ?? .max) < ($1.fileSize ?? .max) }
         )
@@ -51,8 +85,9 @@ final class JSONValueTests: XCTestCase {
     }
 
     func testEvidenceReducerBoundsLargeRealSession() async throws {
+        let codexHome = try realCodexHome()
         let repository = SessionRepository()
-        let sessions = try await repository.load(codexHome: "/Users/nik1t7n/.codex")
+        let sessions = try await repository.load(codexHome: codexHome)
         let session = try XCTUnwrap(
             sessions.filter { ($0.fileSize ?? 0) > 100_000_000 }.max { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }
         )
@@ -75,8 +110,9 @@ final class JSONValueTests: XCTestCase {
     }
 
     func testIncrementalScannerAppendsOnlyNewBytesFromRealSession() async throws {
+        let codexHome = try realCodexHome()
         let repository = SessionRepository()
-        let sessions = try await repository.load(codexHome: "/Users/nik1t7n/.codex")
+        let sessions = try await repository.load(codexHome: codexHome)
             .filter { ($0.fileSize ?? 0) > 1_024 }
             .sorted { ($0.fileSize ?? .max) < ($1.fileSize ?? .max) }
         let source = try XCTUnwrap(sessions.first)
@@ -110,5 +146,15 @@ final class JSONValueTests: XCTestCase {
         XCTAssertEqual(Set(incremental.tools.map(\.id)), Set(full.tools.map(\.id)))
         XCTAssertEqual(incremental.statistics, full.statistics)
         XCTAssertLessThanOrEqual(incremental.statistics.requestPoints.count, 2_048)
+    }
+
+    func testSecretRedactorRemovesCredentials() {
+        let input = "Authorization: Bearer abcdefghijklmnopqrstuvwxyz password=hunter2-secret postgres://user:pass@db.example/app"
+        let result = SecretRedactor().redact(input)
+
+        XCTAssertGreaterThanOrEqual(result.replacements, 3)
+        XCTAssertFalse(result.text.contains("abcdefghijklmnopqrstuvwxyz"))
+        XCTAssertFalse(result.text.contains("hunter2-secret"))
+        XCTAssertFalse(result.text.contains("user:pass"))
     }
 }

@@ -476,7 +476,8 @@ final class AppModel: ObservableObject {
     private func runScan(_ session: CodexSession, generation: UUID) async {
         defer { workflowTasks[session.id] = nil }
         do {
-            let report = try await scanner.scan(path: session.rolloutPath) { [weak self] fraction, records in
+            let path = try SessionPathPolicy.validatedPath(session.rolloutPath, codexHome: codexHomePath)
+            let report = try await scanner.scan(path: path) { [weak self] fraction, records in
                 await MainActor.run {
                     self?.updateWorkflow(session.id, generation: generation) {
                         $0.scanProgress = fraction

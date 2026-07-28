@@ -3,19 +3,28 @@ import SwiftUI
 @main
 struct LillyApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var updater = UpdaterController()
 
     var body: some Scene {
         WindowGroup(id: "main") {
             ContentView()
                 .environmentObject(model)
+                .environmentObject(updater)
                 .preferredColorScheme(model.appearance.colorScheme)
                 .task { await model.start() }
         }
         .defaultSize(width: 1400, height: 820)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+            }
+        }
 
         MenuBarExtra {
             MenuBarView()
                 .environmentObject(model)
+                .environmentObject(updater)
                 .preferredColorScheme(model.appearance.colorScheme)
         } label: {
             let severity = model.largestActiveSession.map(model.severity(for:)) ?? .normal
@@ -39,6 +48,7 @@ struct LillyApp: App {
         Settings {
             SettingsView()
                 .environmentObject(model)
+                .environmentObject(updater)
                 .preferredColorScheme(model.appearance.colorScheme)
         }
     }
