@@ -510,6 +510,7 @@ private struct SessionCardRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 ProgressView(value: min(capacityRatio, 1.0))
                     .tint(statusColor)
+                    .accentColor(statusColor)
                     .frame(height: 4)
 
                 HStack {
@@ -585,7 +586,7 @@ private struct SessionCardRow: View {
         case .action: .red
         case .warning: .orange
         case .normal: .green
-        case .missing: .secondary
+        case .missing: .green
         }
     }
 
@@ -1237,7 +1238,7 @@ private struct SessionHealthSummary: View {
         case .normal: .green
         case .warning: .orange
         case .action: .red
-        case .missing: .secondary
+        case .missing: .green
         }
     }
 
@@ -1282,6 +1283,7 @@ private struct SessionHealthSummary: View {
                 VStack(alignment: .leading, spacing: 5) {
                     ProgressView(value: min(ratio, 1))
                         .tint(statusColor)
+                        .accentColor(statusColor)
                     HStack {
                         Text(thresholdSummary)
                         Spacer()

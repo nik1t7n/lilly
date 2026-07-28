@@ -4,6 +4,12 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-07-28
+
+### Fixed
+
+- Session capacity colors now consistently use red above the handoff threshold, orange while growing, and green otherwise.
+
 ## [0.1.2] - 2026-07-28
 
 ### Fixed
@@ -38,7 +44,8 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 - Browser and device-code authentication delegated to the Codex App Server.
 - Light, dark, and system themes, menu-bar status, notifications, and launch-at-login support.
 
-[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/nik1t7n/lilly/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/nik1t7n/lilly/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/nik1t7n/lilly/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nik1t7n/lilly/releases/tag/v0.1.0
