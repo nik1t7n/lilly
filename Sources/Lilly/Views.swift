@@ -33,7 +33,7 @@ private struct SessionDashboard: View {
         let visibleSessions = model.visibleSessions
 
         VStack(spacing: 14) {
-            // Header Bar: Single-line Codex Status + Segmented Scope Switcher + Settings
+            // Header Bar: Single-line Codex Status + Settings
             HStack(spacing: 12) {
                 // Connection Status (Single line)
                 HStack(spacing: 6) {
@@ -49,18 +49,6 @@ private struct SessionDashboard: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(.quaternary.opacity(0.4), in: Capsule())
-
-                Spacer()
-
-                // Scope Segmented Control (Active / Attention / Archive)
-                Picker("Scope", selection: $model.scope) {
-                    Text("Active (\(activeCount))").tag(SessionScope.active)
-                    Text("Attention (\(model.attentionSessions.count))").tag(SessionScope.attention)
-                    Text("Archive (\(archiveCount))").tag(SessionScope.archive)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 310)
 
                 Spacer()
 
@@ -93,8 +81,8 @@ private struct SessionDashboard: View {
                 ErrorBanner(message: error) { model.errorMessage = nil }
             }
 
-            // Controls Bar: Search + Project Selector + Sort
-            HStack(spacing: 10) {
+            // Controls Bar: Search + Scope Status + Project Filter + Sort
+            HStack(spacing: 8) {
                 // Search field
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
@@ -120,6 +108,16 @@ private struct SessionDashboard: View {
                         .stroke(.separator.opacity(0.3), lineWidth: 0.5)
                 }
 
+                // Scope Status Dropdown Filter
+                Picker("Scope", selection: $model.scope) {
+                    Text("Active (\(activeCount))").tag(SessionScope.active)
+                    Text("Attention (\(model.attentionSessions.count))").tag(SessionScope.attention)
+                    Text("Archive (\(archiveCount))").tag(SessionScope.archive)
+                }
+                .labelsHidden()
+                .frame(width: 125)
+                .accessibilityLabel("Status filter")
+
                 // Project Dropdown Filter
                 Picker("Project", selection: $model.projectFilter) {
                     Text("All Projects").tag("")
@@ -128,7 +126,7 @@ private struct SessionDashboard: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 140)
+                .frame(maxWidth: 135)
                 .accessibilityLabel("Project filter")
 
                 // Sort Dropdown Filter
@@ -138,7 +136,7 @@ private struct SessionDashboard: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 105)
+                .frame(width: 100)
                 .accessibilityLabel("Sort sessions")
             }
 
