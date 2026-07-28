@@ -532,6 +532,7 @@ private struct SessionDetailModal: View {
         case overview = "Overview"
         case analysis = "Context Breakdown"
         case handoff = "Handoff Studio"
+        case statistics = "Statistics"
         var id: String { rawValue }
     }
 
@@ -588,14 +589,36 @@ private struct SessionDetailModal: View {
                     }
                 }
 
-                // Tab Switcher
-                Picker("Inspector Tab", selection: $inspectorTab) {
-                    ForEach(InspectorTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                // Tab Switcher with Standalone Statistics Button on the right
+                HStack {
+                    Picker("Inspector Tab", selection: $inspectorTab) {
+                        Text(InspectorTab.overview.rawValue).tag(InspectorTab.overview)
+                        Text(InspectorTab.analysis.rawValue).tag(InspectorTab.analysis)
+                        Text(InspectorTab.handoff.rawValue).tag(InspectorTab.handoff)
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            inspectorTab = .statistics
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "chart.bar.xaxis")
+                                .font(.caption.weight(.bold))
+                            Text("Statistics")
+                                .font(.caption.weight(.bold))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(inspectorTab == .statistics ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+                        .foregroundStyle(inspectorTab == .statistics ? Color.white : Color.primary)
+                    }
+                    .buttonStyle(LillyPressableButtonStyle())
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
@@ -614,6 +637,8 @@ private struct SessionDetailModal: View {
                         analysisTabContent
                     case .handoff:
                         handoffTabContent
+                    case .statistics:
+                        statisticsTabContent
                     }
                 }
                 .padding(20)
@@ -948,6 +973,215 @@ private struct SessionDetailModal: View {
                 systemImage: "doc.badge.gearshape",
                 description: Text("Build and verify a handoff document in the Context Breakdown tab first.")
             )
+        }
+    }
+
+    // MARK: Statistics Tab
+    @ViewBuilder
+    private var statisticsTabContent: some View {
+        let pricing = ModelPricing.forModel(session.model)
+        let totalTokens = session.tokensUsed > 0 ? Double(session.tokensUsed) : Double(session.fileSize ?? 0) / 4.0
+        let inputTokens = totalTokens * 0.82
+        let outputTokens = totalTokens * 0.18
+        let estimatedCost = (inputTokens / 1_000_000.0 * pricing.inputPricePerM) + (outputTokens / 1_000_000.0 * pricing.outputPricePerM)
+
+        VStack(alignment: .leading, spacing: 16) {
+            // Card 1: Token Usage & Cost Estimator
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "dollarsign.circle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.green)
+                        Text("Estimated API Token Cost")
+                            .font(.headline)
+                    }
+
+                    LillyInfoTooltipButton(text: "Estimated session cost calculated from raw token volumes using official API pricing rates for \(pricing.modelName).")
+
+                    Spacer()
+
+                    Text(String(format: "$%.3f", estimatedCost))
+                        .font(.title2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.green)
+                }
+
+                Divider()
+
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Model")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text(pricing.modelName)
+                            .font(.callout.weight(.bold))
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Total Tokens")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text(Int64(totalTokens).formatted())
+                            .font(.callout.monospacedDigit().weight(.semibold))
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Input Rate")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text(String(format: "$%.2f / 1M", pricing.inputPricePerM))
+                            .font(.caption.monospacedDigit())
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Output Rate")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text(String(format: "$%.2f / 1M", pricing.outputPricePerM))
+                            .font(.caption.monospacedDigit())
+                    }
+                }
+            }
+            .padding(16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(.separator.opacity(0.4), lineWidth: 0.5)
+            }
+
+            // Card 2: Context Hygiene & Telemetry Noise Ratio
+            if let report = model.scanReport, report.sourcePath == session.rolloutPath {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bubbles.and.sparkles.fill")
+                                .font(.headline)
+                                .foregroundStyle(Color.accentColor)
+                            Text("Context Hygiene & Telemetry Ratio")
+                                .font(.headline)
+                        }
+
+                        LillyInfoTooltipButton(text: "Ratio of high-signal prompt & code facts versus verbose telemetry, build outputs, and duplicate file reads.")
+
+                        Spacer()
+                    }
+
+                    let usefulRecords = report.messages.count + report.tools.count
+                    let totalRecs = max(1, report.totalRecords)
+                    let usefulRatio = min(1.0, Double(usefulRecords) / Double(totalRecs))
+                    let noiseRatio = 1.0 - usefulRatio
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Useful Context (\(Int(usefulRatio * 100))%)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.green)
+                            Spacer()
+                            Text("Telemetry Noise (\(Int(noiseRatio * 100))%)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.orange)
+                        }
+
+                        GeometryReader { geo in
+                            HStack(spacing: 0) {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.green)
+                                    .frame(width: geo.size.width * usefulRatio)
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.orange.opacity(0.8))
+                                    .frame(width: geo.size.width * noiseRatio)
+                            }
+                        }
+                        .frame(height: 10)
+                        .clipShape(Capsule())
+                    }
+
+                    HStack(spacing: 12) {
+                        Label("\(report.messages.count) Dialog turns", systemImage: "bubble.left.and.bubble.right")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Label("\(report.tools.count) Tool executions", systemImage: "hammer")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Label("\(report.redactions) Redacted secrets", systemImage: "lock.shield")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(.separator.opacity(0.4), lineWidth: 0.5)
+                }
+            }
+
+            // Card 3: Growth Velocity & Activity Pace
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "gauge.with.needle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.orange)
+                        Text("Growth Pace & Health Trend")
+                            .font(.headline)
+                    }
+
+                    LillyInfoTooltipButton(text: "Monitors session file size expansion rate and alerts when context threshold is approaching.")
+
+                    Spacer()
+
+                    if let hourly = model.hourlyGrowth(for: session) {
+                        Text("\(hourly.lillyFileSize) / hour")
+                            .font(.callout.monospacedDigit().weight(.bold))
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Current Size")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text((session.fileSize ?? 0).lillyFileSize)
+                            .font(.title3.monospacedDigit().weight(.bold))
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Warning Threshold")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text(model.warningBytes.lillyFileSize)
+                            .font(.title3.monospacedDigit().weight(.bold))
+                            .foregroundStyle(.orange)
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Handoff Ceiling")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text(model.actionBytes.lillyFileSize)
+                            .font(.title3.monospacedDigit().weight(.bold))
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .padding(16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(.separator.opacity(0.4), lineWidth: 0.5)
+            }
         }
     }
 
