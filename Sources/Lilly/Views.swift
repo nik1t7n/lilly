@@ -782,10 +782,7 @@ private struct SessionDetailModal: View {
                     }
                     .buttonStyle(.plain)
 
-                    Image(systemName: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .help("Очищенный от лишней телеметрии итоговый документ контекста. Содержит ключевые решения, код и факты из текущей сессии для передачи в новую сессию.")
+                    LillyInfoTooltipButton(text: "Cleaned and verified context report containing key decisions, code, and findings stripped of telemetry data, ready for seamless transfer into a new session.")
 
                     Spacer()
 
@@ -828,10 +825,7 @@ private struct SessionDetailModal: View {
                     }
                     .buttonStyle(.plain)
 
-                    Image(systemName: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .help("Текущая активная задача или цель. При переносе контекста эта цель станет первичной инструкцией в начале новой чистой Codex-сессии.")
+                    LillyInfoTooltipButton(text: "The main active task or goal. When triggering context handoff, this goal becomes the primary instruction at the start of your new clean Codex session.")
                 }
 
                 if isGoalExpanded {
@@ -1534,6 +1528,31 @@ private struct InteractiveActionButton: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+private struct LillyInfoTooltipButton: View {
+    let text: String
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.caption)
+                .foregroundStyle(isPresented ? Color.accentColor : Color.secondary)
+                .padding(2)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPresented, arrowEdge: .top) {
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .padding(12)
+                .frame(width: 260)
+        }
+        .help(text)
     }
 }
 
