@@ -18,6 +18,7 @@ struct ContentView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .toolbar(removing: .sidebarToggle)
         .frame(minWidth: 1040, minHeight: 680)
     }
 }
@@ -524,6 +525,14 @@ private struct EmptySessionInspectorView: View {
             systemImage: "sidebar.right",
             description: Text("Choose a session from the list to view size history, analyze context breakdown, and trigger safe handoffs.")
         )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(.separator.opacity(0.4), lineWidth: 0.5)
+        }
+        .padding(18)
     }
 }
 
@@ -578,7 +587,6 @@ private struct SessionDetail: View {
                 .labelsHidden()
             }
             .padding(16)
-            .background(.regularMaterial)
 
             Divider()
 
@@ -594,9 +602,16 @@ private struct SessionDetail: View {
                         handoffTabContent
                     }
                 }
-                .padding(18)
+                .padding(16)
             }
         }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(.separator.opacity(0.4), lineWidth: 0.5)
+        }
+        .padding(18)
         .navigationTitle(session.projectName)
     }
 
