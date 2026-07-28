@@ -7,26 +7,8 @@ struct ContentView: View {
     var body: some View {
         SessionDashboard()
             .frame(minWidth: 960, minHeight: 680)
-            .overlay {
-                if let session = model.selectedSession {
-                    ZStack {
-                        // Dimmed Backdrop Overlay that closes modal on tap outside
-                        Color.black.opacity(0.35)
-                            .ignoresSafeArea()
-                            .onTapGesture {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                    model.selectedSessionID = nil
-                                }
-                            }
-
-                        // Modal Card Content
-                        SessionDetailModal(session: session)
-                            .shadow(color: .black.opacity(0.4), radius: 30, y: 12)
-                            .transition(.scale(scale: 0.96).combined(with: .opacity))
-                    }
-                    .animation(.spring(response: 0.28, dampingFraction: 0.8), value: model.selectedSessionID)
-                    .transition(.opacity)
-                }
+            .sheet(item: $model.selectedSession) { session in
+                SessionDetailModal(session: session)
             }
     }
 }
@@ -639,12 +621,7 @@ private struct SessionDetailModal: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .frame(width: 740, height: 750)
-        .background(.background, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-        }
+        .background(.background)
     }
 
     // MARK: Overview Tab
@@ -1356,6 +1333,15 @@ struct SettingsView: View {
             }
 
             Section("Handoff") {
+                Picker("Handoff & Task Language", selection: $model.handoffLanguage) {
+                    ForEach(HandoffLanguage.allCases) { language in
+                        Text(language.displayName).tag(language)
+                    }
+                }
+                Text("Language for LLM handoff summaries and next task instructions (default: English).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Picker("Analysis model", selection: Binding(
                     get: { model.analysisModel },
                     set: { model.selectAnalysisModel($0) }

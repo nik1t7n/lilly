@@ -80,10 +80,11 @@ actor HandoffEngine {
         session: CodexSession,
         model: String,
         effort: String,
+        language: HandoffLanguage = .english,
         maxTokens: Int = 20_000,
         progress: Progress? = nil
     ) async throws -> HandoffArtifact {
-        let configurationKey = configurationKey(model: model, effort: effort)
+        let configurationKey = configurationKey(model: model, effort: effort, language: language)
         if let existing = try cachedArtifact(
             report: report,
             sessionID: session.id,
@@ -121,7 +122,7 @@ actor HandoffEngine {
             }
             let response = try await appServer.runTurn(
                 threadID: threadID,
-                text: summaryPrompt(chunk: chunk),
+                text: summaryPrompt(chunk: chunk, language: language),
                 readOnly: true,
                 outputSchema: Self.summarySchema,
                 model: model,
@@ -158,7 +159,7 @@ actor HandoffEngine {
             }
             let rawMarkdown = try await appServer.runTurn(
                 threadID: synthesisThreadID,
-                text: finalPrompt(merged: merged, session: session, maxTokens: maxTokens),
+                text: finalPrompt(merged: merged, session: session, language: language, maxTokens: maxTokens),
                 readOnly: true,
                 model: model,
                 effort: effort
@@ -222,61 +223,84 @@ actor HandoffEngine {
         return result
     }
 
-    private func configurationKey(model: String, effort: String) -> String {
-        "\(model)|\(effort)|pipeline-3"
+    private func configurationKey(model: String, effort: String, language: HandoffLanguage = .english) -> String {
+        "\(model)|\(effort)|\(language.rawValue)|pipeline-3"
     }
 
-    private func summaryPrompt(chunk: String) -> String {
+    private func summaryPrompt(chunk: String, language: HandoffLanguage) -> String {
         """
-        Ты сжимаешь подготовленный фрагмент истории Codex для безопасной передачи работы в новую сессию.
-        Не вызывай инструменты и не выполняй работу проекта.
+        \(language.promptInstruction)
 
-        Правила:
-        - сохраняй подтверждённые факты, а не ход рассуждений;
-        - каждый важный пункт заканчивай ссылкой source: line_N;
-        - не объявляй действие выполненным без доказательства;
-        - позднее состояние того же объекта заменяет раннее, но последняя нерешённая ошибка остаётся;
-        - сохраняй запросы и коррекции пользователя, решения, ограничения, файлы, проверки и блокеры;
-        - не восстанавливай скрытые или удалённые секреты;
-        - отвечай только JSON по заданной схеме.
+        Rules:
+        - Preserve verified facts and decisions rather than raw reasoning steps.
+        - Append a reference (source: line_N) to every critical item.
+        - Do not declare an action complete without explicit proof.
+        - Later state of the same entity replaces earlier state, but unresolved errors remain.
+        - Preserve user requests, corrections, constraints, key files, verifications, and blockers.
+        - Never restore redacted or deleted secrets.
+        - Respond strictly with JSON adhering to the provided schema.
 
-        Подготовленные факты:
+        Prepared Facts:
         \(chunk)
         """
     }
 
-    private func finalPrompt(merged: ChunkSummary, session: CodexSession, maxTokens: Int) -> String {
-        """
-        Собери итоговый handoff для новой сессии Codex. Не вызывай инструменты и не выполняй задачу.
-        Верни только Markdown, не оборачивай его в тройные кавычки.
+    private func finalPrompt(merged: ChunkSummary, session: CodexSession, language: HandoffLanguage, maxTokens: Int) -> String {
+        let headers: String
+        if language == .english {
+            headers = """
+            # Context Handoff
+            ## Current Goal
+            ## Exact User Requests
+            ## Confirmed Decisions and Constraints
+            ## What Has Been Done
+            ## Current System and Repository State
+            ## Important Files and Artifacts
+            ## Verification Results
+            ## Open Errors and Risks
+            ## Open Questions
+            ## Exact Next Step
+            ## Sources within Original Session
+            """
+        } else {
+            headers = """
+            # Передача контекста
+            ## Текущая цель
+            ## Что именно попросил пользователь
+            ## Подтверждённые решения и ограничения
+            ## Что уже сделано
+            ## Текущее состояние системы и репозитория
+            ## Важные файлы и артефакты
+            ## Проверки и их результат
+            ## Незакрытые ошибки и риски
+            ## Открытые вопросы
+            ## Точный следующий шаг
+            ## Источники внутри исходной сессии
+            """
+        }
 
-        Обязательные заголовки в этом порядке:
-        # Передача контекста
-        ## Текущая цель
-        ## Что именно попросил пользователь
-        ## Подтверждённые решения и ограничения
-        ## Что уже сделано
-        ## Текущее состояние системы и репозитория
-        ## Важные файлы и артефакты
-        ## Проверки и их результат
-        ## Незакрытые ошибки и риски
-        ## Открытые вопросы
-        ## Точный следующий шаг
-        ## Источники внутри исходной сессии
+        return """
+        \(language.promptInstruction)
 
-        Требования:
-        - это рабочее состояние, а не хронологический пересказ;
-        - различай факт, вывод и неподтверждённое предположение;
-        - не скрывай противоречия и незакрытые ошибки;
-        - сохрани source: line_N у критичных фактов;
-        - не включай секреты;
-        - не превышай примерно \(maxTokens.formatted()) токенов.
+        Assemble the final handoff document for a new Codex session. Do not invoke tools or execute project work.
+        Return Markdown only. Do not wrap the output in triple backticks.
 
-        Исходная сессия: \(session.id)
-        Проект: \(session.cwd)
-        Модель: \(session.model ?? "unknown")
+        Required headers in this exact order:
+        \(headers)
 
-        Объединённые факты:
+        Requirements:
+        - This is an active working state, not a chronological recap.
+        - Distinguish clearly between facts, findings, and unverified assumptions.
+        - Do not hide contradictions or open errors.
+        - Preserve source: line_N on critical facts.
+        - Do not include secrets.
+        - Do not exceed approximately \(maxTokens.formatted()) tokens.
+
+        Source Session: \(session.id)
+        Project Path: \(session.cwd)
+        Model: \(session.model ?? "unknown")
+
+        Merged Facts:
         \(merged.asPrompt)
         """
     }

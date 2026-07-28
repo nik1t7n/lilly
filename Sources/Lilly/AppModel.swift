@@ -67,6 +67,9 @@ final class AppModel: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }
     }
+    @Published var handoffLanguage: HandoffLanguage {
+        didSet { UserDefaults.standard.set(handoffLanguage.rawValue, forKey: "handoffLanguage") }
+    }
 
     @Published var warningMegabytes: Double {
         didSet { UserDefaults.standard.set(warningMegabytes, forKey: "warningMegabytes") }
@@ -86,6 +89,8 @@ final class AppModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
 
     init() {
+        let savedLang = UserDefaults.standard.string(forKey: "handoffLanguage").flatMap(HandoffLanguage.init(rawValue:)) ?? .english
+        handoffLanguage = savedLang
         warningMegabytes = UserDefaults.standard.object(forKey: "warningMegabytes") as? Double ?? 100
         actionMegabytes = UserDefaults.standard.object(forKey: "actionMegabytes") as? Double ?? 150
         appearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
@@ -400,6 +405,7 @@ final class AppModel: ObservableObject {
                 session: session,
                 model: analysisModel,
                 effort: analysisReasoningEffort,
+                language: handoffLanguage,
                 maxTokens: handoffTokenLimit
             ) { [weak self] phase, current, total in
                 await MainActor.run {
@@ -446,10 +452,27 @@ final class AppModel: ObservableObject {
     }
 
     private func extractNextStep(from markdown: String) -> String {
-        guard let start = markdown.range(of: "## Точный следующий шаг") else { return "" }
-        let tail = markdown[start.upperBound...]
-        let end = tail.range(of: "\n## ")?.lowerBound ?? tail.endIndex
-        return tail[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+        let headers = [
+            "## Exact Next Step",
+            "## Точный следующий шаг",
+            "## Next Step",
+            "## 下一步",
+            "## Siguiente paso",
+            "## Nächster Schritt",
+            "## Prochaine étape",
+            "## 次のステップ",
+            "## Próximo passo",
+            "## Passaggio successivo",
+            "## 다음 단계"
+        ]
+        for header in headers {
+            if let start = markdown.range(of: header) {
+                let tail = markdown[start.upperBound...]
+                let end = tail.range(of: "\n## ")?.lowerBound ?? tail.endIndex
+                return tail[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return ""
     }
 
     private func refresh(codexHome: String) async {

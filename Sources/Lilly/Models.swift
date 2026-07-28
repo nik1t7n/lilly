@@ -25,6 +25,61 @@ enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum HandoffLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
+    case english = "en"
+    case russian = "ru"
+    case chinese = "zh"
+    case spanish = "es"
+    case german = "de"
+    case french = "fr"
+    case japanese = "ja"
+    case portuguese = "pt"
+    case italian = "it"
+    case korean = "ko"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .english: "English (Default)"
+        case .russian: "Русский (Russian)"
+        case .chinese: "中文 (Chinese)"
+        case .spanish: "Español (Spanish)"
+        case .german: "Deutsch (German)"
+        case .french: "Français (French)"
+        case .japanese: "日本語 (Japanese)"
+        case .portuguese: "Português (Portuguese)"
+        case .italian: "Italiano (Italian)"
+        case .korean: "한국어 (Korean)"
+        }
+    }
+
+    public var promptInstruction: String {
+        switch self {
+        case .english:
+            "CRITICAL LANGUAGE INSTRUCTION: Generate the entire context handoff document, all section headers, summaries, and next task instructions strictly in ENGLISH, regardless of the language used in the source chat."
+        case .russian:
+            "КРИТИЧЕСКАЯ ИНСТРУКЦИЯ ПО ЯЗЫКУ: Сгенерируй весь документ передачи контекста, все заголовки разделов, сводки и инструкции к следующей задаче строго на РУССКОМ языке, независимо от языка исходного чата."
+        case .chinese:
+            "重要语言指令：无论原始对话使用何种语言，请务必使用中文生成完整的上下文交接文档、所有章节标题、摘要和下一个任务说明。"
+        case .spanish:
+            "INSTRUCCIÓN DE IDIOMA CRÍTICA: Genera todo el documento de transferencia de contexto, encabezados de sección, resúmenes y descripciones de la siguiente tarea estrictamente en ESPAÑOL, independientemente del idioma del chat original."
+        case .german:
+            "WICHTIGE SPRACHANWEISUNG: Generiere das gesamte Kontext-Übergabedokument, alle Abschnittsüberschriften, Zusammenfassungen und Anweisungen für den nächsten Schritt strikt auf DEUTSCH, unabhängig von der Sprache des ursprünglichen Chats."
+        case .french:
+            "INSTRUCTION LINGUISTIQUE CRITIQUE : Générez l'ensemble du document de transfert de contexte, tous les en-têtes de section, résumés et instructions pour la prochaine étape strictement en FRANÇAIS, quelle que soit la langue du chat d'origine."
+        case .japanese:
+            "重要な言語指示：元のチャットの言語に関係なく、コンテキスト引き継ぎドキュメント全体のすべてのセクション見出し、要約、次のタスク指示を厳密に日本語で生成してください。"
+        case .portuguese:
+            "INSTRUÇÃO DE IDIOMA CRÍTICA: Gere todo o documento de transferência de contexto, todos os cabeçalhos de seção, resumos e instruções de tarefas estritamente em PORTUGUÊS, independentemente do idioma do chat original."
+        case .italian:
+            "ISTRUZIONE DI LINGUA CRITICA: Genera l'intero documento di trasferimento del contesto, tutte le intestazioni delle sezioni, i riepiloghi e le istruzioni sui compiti successivi strettamente in ITALIANO, indipendentemente dalla lingua della chat di origine."
+        case .korean:
+            "중요 언어 지침: 원본 대화 언어에 관계없이 전체 컨텍스트 인계 문서, 모든 섹션 제목, 요약 및 다음 작업 지침을 엄격하게 한국어로 작성하십시오."
+        }
+    }
+}
+
 enum SessionSeverity: Int, Codable, Comparable, Sendable {
     case missing = 0
     case normal = 1
