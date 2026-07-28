@@ -11,7 +11,7 @@ struct HandoffArtifact: Sendable {
     let maxTokens: Int?
 }
 
-enum HandoffPhase: String, Sendable {
+enum HandoffPhase: String, Equatable, Sendable {
     case idle
     case preparing = "Preparing evidence"
     case summarizing = "Compressing context"

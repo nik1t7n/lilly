@@ -183,6 +183,77 @@ struct AccountSummary: Sendable {
     var rateLimitUsedPercent: Int?
 }
 
+enum WorkflowStage: Equatable, Sendable {
+    case scanning
+    case scanReady
+    case handoff(HandoffPhase)
+    case handoffReady
+    case rollover(RolloverPhase)
+    case completed
+    case failed
+
+    var isRunning: Bool {
+        switch self {
+        case .scanning, .handoff, .rollover: true
+        default: false
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .scanning: "Scanning session"
+        case .scanReady: "Analysis complete"
+        case .handoff(let phase): phase.rawValue
+        case .handoffReady: "Handoff ready"
+        case .rollover(let phase): phase.rawValue
+        case .completed: "New session ready"
+        case .failed: "Workflow failed"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .scanning: "doc.text.magnifyingglass"
+        case .scanReady: "checkmark.circle.fill"
+        case .handoff: "arrow.trianglehead.2.clockwise.rotate.90"
+        case .handoffReady: "doc.badge.checkmark"
+        case .rollover: "arrow.up.forward.app"
+        case .completed: "checkmark.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        }
+    }
+}
+
+struct WorkflowLogEntry: Identifiable, Sendable {
+    let id = UUID()
+    let timestamp: Date
+    let message: String
+}
+
+struct SessionWorkflowState: Identifiable, Sendable {
+    var id: String { sessionID }
+    let sessionID: String
+    let sessionTitle: String
+    let projectName: String
+    let generation: UUID
+    var stage: WorkflowStage
+    var report: SessionScanReport?
+    var scanProgress: Double?
+    var scanRecords = 0
+    var handoffCurrent = 0
+    var handoffTotal = 0
+    var artifact: HandoffArtifact?
+    var handoffMarkdown = ""
+    var currentTask = ""
+    var receipt: RolloverReceipt?
+    var measuredProgress: Double?
+    var logs: [WorkflowLogEntry]
+    var errorMessage: String?
+    var shelfHidden: Bool
+    let startedAt: Date
+    var updatedAt: Date
+}
+
 enum CodexLoginMethod: String, Sendable {
     case browser
     case deviceCode

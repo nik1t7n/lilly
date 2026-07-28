@@ -19,8 +19,12 @@ struct LillyApp: App {
                 .preferredColorScheme(model.appearance.colorScheme)
         } label: {
             let severity = model.largestActiveSession.map(model.severity(for:)) ?? .normal
-            let title: String = if let progress = model.scanProgress {
-                "Lilly · Analysis \(Int(progress * 100))%"
+            let title: String = if let job = model.runningWorkflows.first {
+                if let progress = job.measuredProgress {
+                    "Lilly · \(job.stage.title) \(Int(progress * 100))%"
+                } else {
+                    "Lilly · \(job.stage.title)"
+                }
             } else if model.monitoringPaused {
                 "Lilly · Paused"
             } else if model.errorMessage != nil {

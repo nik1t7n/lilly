@@ -26,18 +26,7 @@ final class AppModel: ObservableObject {
     @Published var sessionSort: SessionSort = .priority { didSet { currentPage = 0 } }
     @Published var currentPage = 0
     @Published var histories: [String: [SizeSnapshot]] = [:]
-    @Published var scanReport: SessionScanReport?
-    @Published var scanProgress: Double?
-    @Published var scanRecords = 0
-    @Published var handoffPhase: HandoffPhase = .idle
-    @Published var handoffProgress = ""
-    @Published var handoffCurrent = 0
-    @Published var handoffTotal = 0
-    @Published var handoffArtifact: HandoffArtifact?
-    @Published var handoffMarkdown = ""
-    @Published var currentTask = ""
-    @Published var rolloverPhase: RolloverPhase = .idle
-    @Published var rolloverReceipt: RolloverReceipt?
+    @Published private(set) var workflows: [String: SessionWorkflowState] = [:]
     @Published var launchAtLogin = false
     @Published var codexHomePath = "Detecting…"
     @Published var diagnosticResult = ""
@@ -84,6 +73,7 @@ final class AppModel: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var loginTask: Task<Void, Never>?
+    private var workflowTasks: [String: Task<Void, Never>] = [:]
     private let pageSize = 10
 
     init() {
@@ -364,6 +354,10 @@ final class AppModel: ObservableObject {
     }
 
     func setCodexHome(_ path: String?) async {
+        guard runningWorkflows.isEmpty else {
+            errorMessage = "Wait for active workflows before changing CODEX_HOME."
+            return
+        }
         if let path, !path.isEmpty {
             UserDefaults.standard.set(path, forKey: "customCodexHome")
         } else {
@@ -383,72 +377,154 @@ final class AppModel: ObservableObject {
             try await refreshModels()
         } catch {
             diagnosticResult = "Diagnostics failed: \(error.localizedDescription)"
-            await appServer.shutdown()
+            if runningWorkflows.isEmpty { await appServer.shutdown() }
             return
         }
         diagnosticResult = connectionState == .connected && account.connected
             ? "Connection, authorization, models, State DB, and session catalog are available."
             : "Diagnostics failed: \(account.detail)"
-        await appServer.shutdown()
+        if runningWorkflows.isEmpty { await appServer.shutdown() }
     }
 
     func history(for threadID: String) -> [SizeSnapshot] {
         histories[threadID] ?? []
     }
 
+    var shelfWorkflows: [SessionWorkflowState] {
+        workflows.values
+            .filter { !$0.shelfHidden }
+            .sorted {
+                if $0.stage.isRunning != $1.stage.isRunning { return $0.stage.isRunning }
+                return $0.updatedAt > $1.updatedAt
+            }
+    }
+
+    var runningWorkflows: [SessionWorkflowState] {
+        workflows.values.filter(\.stage.isRunning).sorted { $0.startedAt < $1.startedAt }
+    }
+
+    func workflowState(for sessionID: String) -> SessionWorkflowState? {
+        workflows[sessionID]
+    }
+
+    func showWorkflow(_ sessionID: String) {
+        updateWorkflow(sessionID) { $0.shelfHidden = false }
+    }
+
+    func hideWorkflow(_ sessionID: String) {
+        updateWorkflow(sessionID) { $0.shelfHidden = true }
+    }
+
+    func setHandoffMarkdown(_ value: String, for sessionID: String) {
+        updateWorkflow(sessionID) { $0.handoffMarkdown = value }
+    }
+
+    func setCurrentTask(_ value: String, for sessionID: String) {
+        updateWorkflow(sessionID) { $0.currentTask = value }
+    }
+
     private func restoreWorkflow(for sessionID: String?) async {
-        scanReport = nil
-        scanProgress = nil
-        handoffArtifact = nil
-        handoffMarkdown = ""
-        currentTask = ""
-        handoffPhase = .idle
-        rolloverReceipt = nil
-        rolloverPhase = .idle
-        guard let sessionID else { return }
+        guard let sessionID, workflows[sessionID] == nil,
+              let session = sessions.first(where: { $0.id == sessionID }) else { return }
         do {
             guard let artifact = try await handoffEngine.restoreArtifact(sessionID: sessionID) else { return }
-            handoffArtifact = artifact
-            handoffMarkdown = artifact.markdown
-            currentTask = extractNextStep(from: artifact.markdown)
-            handoffPhase = .ready
-            if let receipt = try await rollover.restoreReceipt(nextTo: artifact.markdownURL) {
-                rolloverReceipt = receipt
-                rolloverPhase = .ready
-            }
+            let receipt = try await rollover.restoreReceipt(nextTo: artifact.markdownURL)
+            let now = Date.now
+            workflows[sessionID] = SessionWorkflowState(
+                sessionID: session.id,
+                sessionTitle: session.title,
+                projectName: session.projectName,
+                generation: UUID(),
+                stage: receipt == nil ? .handoffReady : .completed,
+                artifact: artifact,
+                handoffMarkdown: artifact.markdown,
+                currentTask: extractNextStep(from: artifact.markdown),
+                receipt: receipt,
+                measuredProgress: 1,
+                logs: [WorkflowLogEntry(timestamp: now, message: receipt == nil ? "Restored verified handoff" : "Restored completed handoff")],
+                shelfHidden: true,
+                startedAt: now,
+                updatedAt: now
+            )
         } catch {
             errorMessage = "Could not restore saved handoff: \(error.localizedDescription)"
         }
     }
 
-    func scan(_ session: CodexSession) async {
-        scanProgress = 0
-        scanRecords = 0
-        scanReport = nil
-        do {
-            let report = try await scanner.scan(path: session.rolloutPath) { [weak self] fraction, records in
-                await MainActor.run {
-                    self?.scanProgress = fraction
-                    self?.scanRecords = records
-                }
-            }
-            scanReport = report
-            scanProgress = nil
-        } catch {
-            errorMessage = error.localizedDescription
-            scanProgress = nil
+    func startScan(_ session: CodexSession) {
+        guard workflows[session.id]?.stage.isRunning != true else { return }
+        let generation = UUID()
+        let now = Date.now
+        workflows[session.id] = SessionWorkflowState(
+            sessionID: session.id,
+            sessionTitle: session.title,
+            projectName: session.projectName,
+            generation: generation,
+            stage: .scanning,
+            scanProgress: 0,
+            measuredProgress: 0,
+            logs: [WorkflowLogEntry(timestamp: now, message: "Started streaming session rollout")],
+            shelfHidden: false,
+            startedAt: now,
+            updatedAt: now
+        )
+        workflowTasks[session.id] = Task { [weak self] in
+            await self?.runScan(session, generation: generation)
         }
     }
 
-    func generateHandoff(for session: CodexSession) async {
-        guard let report = scanReport, report.sourcePath == session.rolloutPath else {
+    private func runScan(_ session: CodexSession, generation: UUID) async {
+        defer { workflowTasks[session.id] = nil }
+        do {
+            let report = try await scanner.scan(path: session.rolloutPath) { [weak self] fraction, records in
+                await MainActor.run {
+                    self?.updateWorkflow(session.id, generation: generation) {
+                        $0.scanProgress = fraction
+                        $0.scanRecords = records
+                        $0.measuredProgress = fraction
+                    }
+                }
+            }
+            updateWorkflow(session.id, generation: generation) {
+                $0.report = report
+                $0.scanProgress = nil
+                $0.measuredProgress = 1
+                $0.stage = .scanReady
+                appendLog("Analysis complete · \(report.totalRecords.formatted()) records", to: &$0)
+            }
+        } catch {
+            failWorkflow(session.id, generation: generation, error: error)
+        }
+    }
+
+    func startHandoff(_ session: CodexSession) {
+        guard workflows[session.id]?.stage.isRunning != true else { return }
+        guard let report = workflows[session.id]?.report, report.sourcePath == session.rolloutPath else {
             errorMessage = "Scan this session first."
             return
         }
-        handoffArtifact = nil
-        handoffMarkdown = ""
-        handoffCurrent = 0
-        handoffTotal = 0
+        let generation = UUID()
+        let now = Date.now
+        workflows[session.id] = SessionWorkflowState(
+            sessionID: session.id,
+            sessionTitle: session.title,
+            projectName: session.projectName,
+            generation: generation,
+            stage: .handoff(.preparing),
+            report: report,
+            measuredProgress: nil,
+            logs: [WorkflowLogEntry(timestamp: now, message: "Started context compression")],
+            shelfHidden: false,
+            startedAt: now,
+            updatedAt: now
+        )
+        workflowTasks[session.id] = Task { [weak self] in
+            await self?.runHandoff(session, report: report, generation: generation)
+        }
+    }
+
+    private func runHandoff(_ session: CodexSession, report: SessionScanReport, generation: UUID) async {
+        defer { workflowTasks[session.id] = nil }
         do {
             guard selectedAnalysisModel != nil, !analysisReasoningEffort.isEmpty else {
                 throw LillyError.verification("Select an available analysis model and reasoning effort in Settings")
@@ -460,11 +536,7 @@ final class AppModel: ObservableObject {
                 effort: analysisReasoningEffort,
                 maxTokens: handoffTokenLimit
             ) {
-                handoffArtifact = artifact
-                handoffMarkdown = artifact.markdown
-                currentTask = extractNextStep(from: artifact.markdown)
-                handoffPhase = .ready
-                scanReport = nil
+                finishHandoff(artifact, sessionID: session.id, generation: generation, cached: true)
                 return
             }
             try await appServer.start()
@@ -477,46 +549,115 @@ final class AppModel: ObservableObject {
                 maxTokens: handoffTokenLimit
             ) { [weak self] phase, current, total in
                 await MainActor.run {
-                    self?.handoffPhase = phase
-                    self?.handoffCurrent = current
-                    self?.handoffTotal = total
-                    self?.handoffProgress = total > 1 ? "\(current) of \(total)" : ""
+                    self?.updateWorkflow(session.id, generation: generation) {
+                        let changed = $0.stage != .handoff(phase) || $0.handoffCurrent != current || $0.handoffTotal != total
+                        $0.stage = .handoff(phase)
+                        $0.handoffCurrent = current
+                        $0.handoffTotal = total
+                        $0.measuredProgress = total > 1 ? min(Double(current) / Double(total), 1) : nil
+                        if changed {
+                            let suffix = total > 1 ? " · \(current) of \(total)" : ""
+                            self?.appendLog("\(phase.rawValue)\(suffix)", to: &$0)
+                        }
+                    }
                 }
             }
-            handoffArtifact = artifact
-            handoffMarkdown = artifact.markdown
-            currentTask = extractNextStep(from: artifact.markdown)
-            handoffPhase = .ready
-            scanReport = nil
-            await appServer.shutdown()
+            finishHandoff(artifact, sessionID: session.id, generation: generation, cached: false)
         } catch {
-            await appServer.shutdown()
-            handoffPhase = .idle
-            errorMessage = error.localizedDescription
+            failWorkflow(session.id, generation: generation, error: error)
         }
     }
 
-    func createNewSession(from session: CodexSession) async {
-        guard let artifact = handoffArtifact else { return }
+    func startRollover(_ session: CodexSession) {
+        guard workflows[session.id]?.stage.isRunning != true,
+              let state = workflows[session.id], let artifact = state.artifact else { return }
+        let generation = UUID()
+        let now = Date.now
+        workflows[session.id] = SessionWorkflowState(
+            sessionID: state.sessionID,
+            sessionTitle: state.sessionTitle,
+            projectName: state.projectName,
+            generation: generation,
+            stage: .rollover(.creating),
+            artifact: artifact,
+            handoffMarkdown: state.handoffMarkdown,
+            currentTask: state.currentTask,
+            logs: state.logs + [WorkflowLogEntry(timestamp: now, message: "Creating clean Codex session")],
+            shelfHidden: false,
+            startedAt: state.startedAt,
+            updatedAt: now
+        )
+        workflowTasks[session.id] = Task { [weak self] in
+            await self?.runRollover(session, generation: generation)
+        }
+    }
+
+    private func runRollover(_ session: CodexSession, generation: UUID) async {
+        defer { workflowTasks[session.id] = nil }
+        guard let state = workflows[session.id], let artifact = state.artifact else { return }
         do {
             try await appServer.start()
             let receipt = try await rollover.create(
                 source: session,
                 artifact: artifact,
-                editedMarkdown: handoffMarkdown,
-                currentTask: currentTask
+                editedMarkdown: state.handoffMarkdown,
+                currentTask: state.currentTask
             ) { [weak self] phase in
-                await MainActor.run { self?.rolloverPhase = phase }
+                await MainActor.run {
+                    self?.updateWorkflow(session.id, generation: generation) {
+                        $0.stage = .rollover(phase)
+                        $0.measuredProgress = nil
+                        self?.appendLog(phase.rawValue, to: &$0)
+                    }
+                }
             }
-            rolloverReceipt = receipt
-            rolloverPhase = .ready
+            updateWorkflow(session.id, generation: generation) {
+                $0.receipt = receipt
+                $0.stage = .completed
+                $0.measuredProgress = 1
+                appendLog("New session verified", to: &$0)
+            }
             await refresh()
-            await appServer.shutdown()
         } catch {
-            await appServer.shutdown()
-            rolloverPhase = .idle
-            errorMessage = error.localizedDescription
+            failWorkflow(session.id, generation: generation, error: error)
         }
+    }
+
+    private func finishHandoff(_ artifact: HandoffArtifact, sessionID: String, generation: UUID, cached: Bool) {
+        updateWorkflow(sessionID, generation: generation) {
+            $0.artifact = artifact
+            $0.handoffMarkdown = artifact.markdown
+            $0.currentTask = extractNextStep(from: artifact.markdown)
+            $0.stage = .handoffReady
+            $0.measuredProgress = 1
+            appendLog(cached ? "Reused unchanged verified handoff" : "Handoff verified and saved", to: &$0)
+        }
+    }
+
+    private func failWorkflow(_ sessionID: String, generation: UUID, error: Error) {
+        updateWorkflow(sessionID, generation: generation) {
+            $0.stage = .failed
+            $0.measuredProgress = nil
+            $0.errorMessage = error.localizedDescription
+            appendLog("Failed: \(error.localizedDescription)", to: &$0)
+        }
+    }
+
+    private func updateWorkflow(
+        _ sessionID: String,
+        generation: UUID? = nil,
+        _ update: (inout SessionWorkflowState) -> Void
+    ) {
+        guard var state = workflows[sessionID], generation == nil || state.generation == generation else { return }
+        update(&state)
+        state.updatedAt = .now
+        workflows[sessionID] = state
+    }
+
+    private func appendLog(_ message: String, to state: inout SessionWorkflowState) {
+        guard state.logs.last?.message != message else { return }
+        state.logs.append(WorkflowLogEntry(timestamp: .now, message: message))
+        if state.logs.count > 40 { state.logs.removeFirst(state.logs.count - 40) }
     }
 
     private func extractNextStep(from markdown: String) -> String {

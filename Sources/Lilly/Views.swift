@@ -10,6 +10,165 @@ struct ContentView: View {
             .sheet(item: $model.selectedSession) { session in
                 SessionDetailModal(session: session)
             }
+            .overlay(alignment: .bottomTrailing) {
+                WorkflowShelf()
+                    .padding(18)
+            }
+    }
+}
+
+private struct WorkflowShelf: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let jobs = model.shelfWorkflows
+
+        ScrollView(.vertical) {
+            LazyVStack(spacing: 8) {
+                ForEach(jobs) { workflow in
+                    WorkflowShelfCard(workflow: workflow)
+                        .scrollTargetLayout()
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.viewAligned)
+        .frame(width: 336, height: min(CGFloat(jobs.count) * 116, 340), alignment: .bottom)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 0.9), value: jobs.map(\.id))
+    }
+}
+
+private struct WorkflowShelfCard: View {
+    @EnvironmentObject private var model: AppModel
+    let workflow: SessionWorkflowState
+
+    var body: some View {
+        let tint = workflow.stage == .failed ? Color.red : Color.accentColor
+        let title = workflow.sessionTitle.count <= 60 ? workflow.sessionTitle : workflow.projectName
+
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 10) {
+                Image(systemName: workflow.stage.symbol)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 32, height: 32)
+                    .background(tint.opacity(0.1), in: Circle())
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(workflow.stage.title)
+                            .foregroundStyle(tint)
+                        if title != workflow.projectName {
+                            Text("·").foregroundStyle(.tertiary)
+                            Text(workflow.projectName).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                }
+
+                Spacer(minLength: 4)
+
+                Button { model.hideWorkflow(workflow.sessionID) } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(.quaternary.opacity(0.55), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hide activity")
+            }
+
+            if let progress = workflow.measuredProgress, workflow.stage.isRunning {
+                ProgressView(value: progress)
+                    .tint(tint)
+            } else if workflow.stage.isRunning {
+                ProgressView().controlSize(.mini).tint(tint)
+            }
+
+            if let latest = workflow.logs.last?.message {
+                Text(latest)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(tint.opacity(0.16), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onTapGesture {
+            model.showWorkflow(workflow.sessionID)
+            model.selectedSessionID = workflow.sessionID
+        }
+    }
+}
+
+private struct WorkflowProgressPanel: View {
+    let workflow: SessionWorkflowState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(workflow.stage.title).font(.headline)
+                    Text(workflow.projectName).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let progress = workflow.measuredProgress {
+                    Text(progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let progress = workflow.measuredProgress { ProgressView(value: progress) }
+            if !workflow.logs.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(workflow.logs.suffix(8)) { entry in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(entry.timestamp, style: .time)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                            Text(entry.message).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(.separator.opacity(0.45), lineWidth: 0.5) }
+    }
+}
+
+private struct RolloverReceiptCard: View {
+    let receipt: RolloverReceipt
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("New Clean Session Created!", systemImage: "checkmark.circle.fill")
+                .font(.headline).foregroundStyle(.green)
+            LabeledContent("Thread ID", value: receipt.newThreadID)
+                .font(.callout.monospaced()).textSelection(.enabled)
+            InteractiveActionButton(title: "Open in Codex App", icon: "arrow.up.forward.app", tintColor: .accentColor) {
+                guard let url = URL(string: "codex://threads/\(receipt.newThreadID)") else { return }
+                NSWorkspace.shared.open(url)
+            }
+            Label("Original session is safely untouched.", systemImage: "lock.shield")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(.green.opacity(0.3), lineWidth: 1) }
     }
 }
 
@@ -263,7 +422,7 @@ private struct AttentionHeroBanner: View {
 
             AttentionHeroActionButton {
                 model.selectedSessionID = session.id
-                Task { await model.scan(session) }
+                model.startScan(session)
             }
         }
         .padding(.horizontal, 14)
@@ -385,7 +544,7 @@ private struct SessionCardRow: View {
                 if isHovering && severity >= .warning {
                     Button {
                         model.selectedSessionID = session.id
-                        Task { await model.scan(session) }
+                        model.startScan(session)
                     } label: {
                         Text("Handoff")
                             .font(.caption2.weight(.bold))
@@ -642,11 +801,21 @@ private struct SessionDetailModal: View {
         }
         .frame(width: 740, height: 750)
         .background(.background)
+        .overlay(alignment: .bottomTrailing) {
+            WorkflowShelf()
+                .padding(16)
+        }
+        .onAppear {
+            if model.workflowState(for: session.id)?.stage.isRunning == true {
+                inspectorTab = .handoff
+            }
+        }
         .task(id: inspectorTab) {
+            let workflow = model.workflowState(for: session.id)
             guard inspectorTab == .statistics,
-                  model.scanProgress == nil,
-                  model.scanReport?.sourcePath != session.rolloutPath else { return }
-            await model.scan(session)
+                  workflow?.stage.isRunning != true,
+                  workflow?.report?.sourcePath != session.rolloutPath else { return }
+            model.startScan(session)
         }
     }
 
@@ -671,6 +840,7 @@ private struct SessionDetailModal: View {
     @ViewBuilder
     private var overviewTabContent: some View {
         let severity = model.severity(for: session)
+        let workflow = model.workflowState(for: session.id)
 
         SessionHealthSummary(
             session: session,
@@ -752,7 +922,7 @@ private struct SessionDetailModal: View {
 
         // Prepare Handoff Action CTA
         VStack(spacing: 8) {
-            if let progress = model.scanProgress {
+            if let progress = workflow?.scanProgress {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
@@ -785,7 +955,7 @@ private struct SessionDetailModal: View {
                     tintColor: .accentColor,
                     isDisabled: severity < .warning
                 ) {
-                    Task { await model.scan(session) }
+                    model.startScan(session)
                 }
             }
         }
@@ -794,10 +964,11 @@ private struct SessionDetailModal: View {
     // MARK: Analysis Tab
     @ViewBuilder
     private var analysisTabContent: some View {
-        if let progress = model.scanProgress {
+        let workflow = model.workflowState(for: session.id)
+        if let progress = workflow?.scanProgress {
             VStack(alignment: .leading, spacing: 8) {
                 ProgressView(value: progress)
-                Text("Analyzing JSONL records: \(model.scanRecords.formatted())")
+                Text("Analyzing JSONL records: \((workflow?.scanRecords ?? 0).formatted())")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -805,15 +976,15 @@ private struct SessionDetailModal: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
 
-        if let report = model.scanReport, report.sourcePath == session.rolloutPath {
+        if let report = workflow?.report, report.sourcePath == session.rolloutPath {
             ScanSummary(report: report)
 
             VStack(spacing: 8) {
-                if model.handoffPhase != .idle && model.handoffPhase != .ready {
+                if workflow?.stage.isRunning == true {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("\(model.handoffPhase.rawValue)...")
+                        Text(workflow?.stage.title ?? "Working")
                             .font(.headline)
                     }
                     .frame(maxWidth: .infinity)
@@ -841,11 +1012,11 @@ private struct SessionDetailModal: View {
                         icon: "doc.badge.gearshape",
                         tintColor: .accentColor
                     ) {
-                        Task { await model.generateHandoff(for: session) }
+                        model.startHandoff(session)
                     }
                 }
             }
-        } else if model.scanProgress == nil {
+        } else if workflow?.scanProgress == nil {
             ContentUnavailableView(
                 "No Context Scan Yet",
                 systemImage: "doc.text.magnifyingglass",
@@ -857,7 +1028,22 @@ private struct SessionDetailModal: View {
     // MARK: Handoff Tab
     @ViewBuilder
     private var handoffTabContent: some View {
-        if model.handoffPhase == .ready, !model.handoffMarkdown.isEmpty {
+        let workflow = model.workflowState(for: session.id)
+
+        if let workflow, workflow.stage.isRunning {
+            WorkflowProgressPanel(workflow: workflow)
+        } else if let workflow, workflow.stage == .failed {
+            ContentUnavailableView {
+                Label("Handoff Failed", systemImage: "exclamationmark.triangle.fill")
+            } description: {
+                Text(workflow.errorMessage ?? "The workflow stopped unexpectedly.")
+            } actions: {
+                Button("Retry") {
+                    if workflow.report == nil { model.startScan(session) }
+                    else { model.startHandoff(session) }
+                }
+            }
+        } else if let workflow, !workflow.handoffMarkdown.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 4) {
                     Button {
@@ -883,7 +1069,7 @@ private struct SessionDetailModal: View {
 
                     Button {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(model.handoffMarkdown, forType: .string)
+                        NSPasteboard.general.setString(workflow.handoffMarkdown, forType: .string)
                     } label: {
                         Label("Copy", systemImage: "doc.on.doc")
                             .font(.caption)
@@ -892,7 +1078,10 @@ private struct SessionDetailModal: View {
                 }
 
                 if isHandoffExpanded {
-                    TextEditor(text: $model.handoffMarkdown)
+                    TextEditor(text: Binding(
+                        get: { model.workflowState(for: session.id)?.handoffMarkdown ?? "" },
+                        set: { model.setHandoffMarkdown($0, for: session.id) }
+                    ))
                         .font(.body.monospaced())
                         .frame(minHeight: 220, maxHeight: 340)
                         .padding(6)
@@ -924,7 +1113,10 @@ private struct SessionDetailModal: View {
                 }
 
                 if isGoalExpanded {
-                    TextEditor(text: $model.currentTask)
+                    TextEditor(text: Binding(
+                        get: { model.workflowState(for: session.id)?.currentTask ?? "" },
+                        set: { model.setCurrentTask($0, for: session.id) }
+                    ))
                         .frame(minHeight: 70, maxHeight: 150)
                         .padding(6)
                         .scrollBounceBehavior(.basedOnSize)
@@ -933,59 +1125,20 @@ private struct SessionDetailModal: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                if model.rolloverPhase == .idle {
+                if workflow.receipt == nil {
                     InteractiveActionButton(
                         title: "Create New Clean Codex Session",
                         icon: "plus.square.on.square",
                         tintColor: .green
                     ) {
-                        Task { await model.createNewSession(from: session) }
+                        model.startRollover(session)
                     }
-                } else if model.rolloverPhase != .ready {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text(model.rolloverPhase.rawValue)
-                            .font(.callout.weight(.medium))
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
-        }
-
-        if let receipt = model.rolloverReceipt {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("New Clean Session Created!", systemImage: "checkmark.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.green)
-
-                LabeledContent("Thread ID", value: receipt.newThreadID)
-                    .font(.callout.monospaced())
-                    .textSelection(.enabled)
-
-                InteractiveActionButton(
-                    title: "Open in Codex App",
-                    icon: "arrow.up.forward.app",
-                    tintColor: .accentColor
-                ) {
-                    guard let url = URL(string: "codex://threads/\(receipt.newThreadID)") else { return }
-                    NSWorkspace.shared.open(url)
-                }
-
-                Label("Original session is safely untouched.", systemImage: "lock.shield")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let receipt = workflow.receipt {
+                RolloverReceiptCard(receipt: receipt)
             }
-            .padding(14)
-            .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(.green.opacity(0.3), lineWidth: 1)
-            }
-        }
-
-        if model.handoffPhase != .ready && model.rolloverReceipt == nil {
+        } else {
             ContentUnavailableView(
                 "Handoff Draft Not Ready",
                 systemImage: "doc.badge.gearshape",
@@ -997,9 +1150,10 @@ private struct SessionDetailModal: View {
     // MARK: Statistics Tab
     @ViewBuilder
     private var statisticsTabContent: some View {
-        if let report = model.scanReport, report.sourcePath == session.rolloutPath {
+        let workflow = model.workflowState(for: session.id)
+        if let report = workflow?.report, report.sourcePath == session.rolloutPath {
             SessionStatisticsView(session: session, report: report, actionThreshold: model.actionBytes)
-        } else if let progress = model.scanProgress {
+        } else if let progress = workflow?.scanProgress {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -1011,7 +1165,7 @@ private struct SessionDetailModal: View {
                         .foregroundStyle(.secondary)
                 }
                 ProgressView(value: progress)
-                Text("Streaming JSONL · \(model.scanRecords.formatted()) records")
+                Text("Streaming JSONL · \((workflow?.scanRecords ?? 0).formatted()) records")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1395,6 +1549,22 @@ struct MenuBarView: View {
             }
 
             Divider()
+
+            if !model.runningWorkflows.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Activity").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(model.runningWorkflows.prefix(4)) { workflow in
+                        Button {
+                            model.showWorkflow(workflow.sessionID)
+                            model.selectedSessionID = workflow.sessionID
+                            openWindow(id: "main")
+                        } label: {
+                            Label(workflow.stage.title, systemImage: workflow.stage.symbol).lineLimit(1)
+                        }
+                    }
+                }
+                Divider()
+            }
 
             Button("Open Lilly Window") { openWindow(id: "main") }
 

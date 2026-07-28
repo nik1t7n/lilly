@@ -7,7 +7,7 @@ struct RolloverReceipt: Codable, Sendable {
     let createdAt: Date
 }
 
-enum RolloverPhase: String, Codable, Sendable {
+enum RolloverPhase: String, Codable, Equatable, Sendable {
     case idle
     case creating = "Creating new session"
     case sending = "Transferring context"
