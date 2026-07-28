@@ -524,50 +524,6 @@ private struct SessionDetailModal: View {
     @EnvironmentObject private var model: AppModel
     let session: CodexSession
 
-    var body: some View {
-        VStack(spacing: 0) {
-            // Modal Header with Project, Title, Close Button and Esc shortcut
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.projectName)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                    Text("Session Context & Handoff Studio")
-                        .font(.headline.weight(.bold))
-                }
-
-                Spacer()
-
-                Button {
-                    model.selectedSessionID = nil
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(.tertiary)
-                        .padding(4)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.escape, modifiers: [])
-                .help("Close (Esc)")
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            .background(.regularMaterial)
-
-            Divider()
-
-            SessionDetail(session: session)
-        }
-        .frame(width: 740, height: 750)
-        .background(.background)
-    }
-}
-
-private struct SessionDetail: View {
-    @EnvironmentObject private var model: AppModel
-    let session: CodexSession
-
     @State private var inspectorTab: InspectorTab = .overview
 
     private enum InspectorTab: String, CaseIterable, Identifiable {
@@ -579,16 +535,27 @@ private struct SessionDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header Inspector Card
-            VStack(alignment: .leading, spacing: 10) {
+            // Single Unified Modal Header
+            VStack(alignment: .leading, spacing: 12) {
+                // Top Row: Project Badge + Title + Severity Status + Close Button
                 HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(session.title)
-                            .font(.title3.weight(.bold))
-                            .lineLimit(2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(session.projectName)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(.secondary.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.secondary)
+
+                            Text(session.title)
+                                .font(.title3.weight(.bold))
+                                .lineLimit(1)
+                        }
+
                         Text(session.cwd)
                             .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.tertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -596,13 +563,27 @@ private struct SessionDetail: View {
 
                     Spacer()
 
-                    let severity = model.severity(for: session)
-                    Label(severity == .action ? "Critical Handoff" : severity.title, systemImage: severity.symbol)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(severity == .action ? .red : severity == .warning ? .orange : .green)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background((severity == .action ? Color.red : severity == .warning ? Color.orange : Color.green).opacity(0.12), in: Capsule())
+                    HStack(spacing: 10) {
+                        let severity = model.severity(for: session)
+                        Label(severity == .action ? "Critical Handoff" : severity.title, systemImage: severity.symbol)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(severity == .action ? .red : severity == .warning ? .orange : .green)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background((severity == .action ? Color.red : severity == .warning ? Color.orange : Color.green).opacity(0.12), in: Capsule())
+
+                        Button {
+                            model.selectedSessionID = nil
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.escape, modifiers: [])
+                        .help("Close (Esc)")
+                    }
                 }
 
                 // Tab Switcher
@@ -614,7 +595,9 @@ private struct SessionDetail: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            .padding(16)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
             .background(.regularMaterial)
 
             Divider()
@@ -631,10 +614,11 @@ private struct SessionDetail: View {
                         handoffTabContent
                     }
                 }
-                .padding(18)
+                .padding(20)
             }
         }
-        .navigationTitle(session.projectName)
+        .frame(width: 740, height: 750)
+        .background(.background)
     }
 
     // MARK: Overview Tab
@@ -648,42 +632,32 @@ private struct SessionDetail: View {
             actionThreshold: model.actionBytes
         )
 
-        // 7-day size growth chart with threshold line
-        let history = model.history(for: session.id)
-        if history.count > 1 {
-            VStack(alignment: .leading, spacing: 10) {
+        if let history = model.histories[session.id], history.count >= 2 {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("7-Day Size Growth Timeline")
                         .font(.headline)
                     Spacer()
-                    if let hourly = model.hourlyGrowth(for: session) {
-                        Text("+\(hourly.lillyFileSize) / hour")
-                            .font(.caption.monospacedDigit().weight(.semibold))
+                    if let rate = model.hourlyGrowth(for: session) {
+                        Text("\(rate.lillyFileSize) / hour")
+                            .font(.caption.weight(.bold).monospacedDigit())
                             .foregroundStyle(.orange)
                     }
                 }
 
-                Chart {
-                    ForEach(history) { point in
-                        AreaMark(
-                            x: .value("Time", point.recordedAt),
-                            y: .value("Size", point.bytes)
-                        )
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [Color.accentColor.opacity(0.35), Color.accentColor.opacity(0.02)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
+                Chart(history) { snapshot in
+                    LineMark(
+                        x: .value("Time", snapshot.recordedAt),
+                        y: .value("Size", snapshot.bytes)
+                    )
+                    .interpolationMethod(.monotone)
+                    .symbol(.circle)
 
-                        LineMark(
-                            x: .value("Time", point.recordedAt),
-                            y: .value("Size", point.bytes)
-                        )
-                        .foregroundStyle(Color.accentColor)
-                        .symbol(Circle())
-                    }
+                    AreaMark(
+                        x: .value("Time", snapshot.recordedAt),
+                        y: .value("Size", snapshot.bytes)
+                    )
+                    .foregroundStyle(.tint.opacity(0.12))
 
                     RuleMark(y: .value("Threshold", model.actionBytes))
                         .foregroundStyle(Color.red.opacity(0.6))
@@ -862,9 +836,9 @@ private struct SessionDetail: View {
                     .foregroundStyle(.secondary)
             }
             .padding(14)
-            .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .stroke(.green.opacity(0.3), lineWidth: 1)
             }
         }
@@ -885,6 +859,8 @@ private struct SessionDetail: View {
         return String(title.prefix(100)) != String(preview.prefix(100))
     }
 }
+
+
 
 // MARK: - Additional Supporting Views
 
