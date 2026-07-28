@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Apple%20Silicon-required-111111" alt="Apple Silicon required">
 </p>
 
-![Lilly session overview](docs/images/lilly-overview.png)
+![Lilly — keep Codex fast without losing the work](docs/images/lilly-twitter-cover.png)
 
 Codex sessions can grow from a useful working memory into huge local rollouts. Lilly shows which sessions need attention, extracts the signal without loading the whole file into memory, and prepares a clean continuation when you decide it is time to move on.
 
@@ -28,18 +28,6 @@ Your original session stays exactly where it is. Lilly never edits, archives, or
 Lilly first removes repeated telemetry, raw reasoning records, redundant tool traffic, and oversized output. It keeps the decisions, constraints, verified code state, unresolved questions, and the evidence that matters. Only that reduced context is sent through your authenticated Codex account for synthesis and verification.
 
 The result is a new Codex session that can continue the work without carrying the entire historical rollout.
-
-<p align="center">
-  <img src="docs/images/lilly-context.png" width="100%" alt="Lilly context breakdown">
-</p>
-
-<p align="center">
-  <img src="docs/images/lilly-statistics.png" width="100%" alt="Lilly session statistics">
-</p>
-
-<p align="center">
-  <img src="docs/images/lilly-settings.png" width="58%" alt="Lilly settings">
-</p>
 
 ## What you can do
 
