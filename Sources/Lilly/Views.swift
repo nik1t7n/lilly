@@ -525,6 +525,7 @@ private struct SessionDetailModal: View {
     let session: CodexSession
 
     @State private var inspectorTab: InspectorTab = .overview
+    @State private var isHandoffExpanded = true
 
     private enum InspectorTab: String, CaseIterable, Identifiable {
         case overview = "Overview"
@@ -762,9 +763,25 @@ private struct SessionDetailModal: View {
         if model.handoffPhase == .ready, !model.handoffMarkdown.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Verified Context Handoff")
-                        .font(.headline)
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            isHandoffExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(isHandoffExpanded ? 90 : 0))
+
+                            Text("Verified Context Handoff")
+                                .font(.headline)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
                     Spacer()
+
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(model.handoffMarkdown, forType: .string)
@@ -775,12 +792,15 @@ private struct SessionDetailModal: View {
                     .buttonStyle(.borderless)
                 }
 
-                TextEditor(text: $model.handoffMarkdown)
-                    .font(.body.monospaced())
-                    .frame(minHeight: 240)
-                    .padding(6)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
+                if isHandoffExpanded {
+                    TextEditor(text: $model.handoffMarkdown)
+                        .font(.body.monospaced())
+                        .frame(minHeight: 220, maxHeight: 340)
+                        .padding(6)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
 
                 Text("Current Active Goal / Task")
                     .font(.headline)
