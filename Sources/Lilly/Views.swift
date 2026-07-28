@@ -68,8 +68,7 @@ private struct SessionDashboard: View {
             }
 
             // Attention Hero Banner if critical sessions exist
-            if let criticalSession = model.attentionSessions.max(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }),
-               model.scope != .archive {
+            if let criticalSession = model.attentionSessions.max(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }) {
                 AttentionHeroBanner(session: criticalSession)
                     .transition(.move(edge: .top).combined(with: .opacity))
             } else {
