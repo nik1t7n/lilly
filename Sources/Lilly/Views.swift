@@ -985,6 +985,12 @@ private struct SessionDetailModal: View {
         let outputTokens = totalTokens * 0.18
         let estimatedCost = (inputTokens / 1_000_000.0 * pricing.inputPricePerM) + (outputTokens / 1_000_000.0 * pricing.outputPricePerM)
 
+        let currentSize = Double(session.fileSize ?? 0)
+        let maxLimit = Double(model.actionBytes)
+        let capacityUsage = min(1.0, currentSize / maxLimit)
+        let estimatedTurnsRemaining = max(1, Int((maxLimit - currentSize) / max(100_000, currentSize / max(1, Double(model.scanReport?.messages.count ?? 10)))))
+        let estimatedSavings = String(format: "%.2f", estimatedCost * 0.4)
+
         VStack(alignment: .leading, spacing: 16) {
             // Card 1: Token Usage & Cost Estimator
             VStack(alignment: .leading, spacing: 12) {
@@ -1055,63 +1061,159 @@ private struct SessionDetailModal: View {
                     .stroke(.separator.opacity(0.4), lineWidth: 0.5)
             }
 
-            // Card 2: Context Hygiene & Telemetry Noise Ratio
+            // Card 2: AI Context Capacity & Burnout Forecast
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "hourglass.circle.fill")
+                            .font(.headline)
+                            .foregroundStyle(capacityUsage > 0.8 ? .red : capacityUsage > 0.5 ? .orange : .blue)
+                        Text("Context Capacity & Burnout Forecast")
+                            .font(.headline)
+                    }
+
+                    LillyInfoTooltipButton(text: "Predicts context window saturation rate and estimates remaining dialog turns before quality degradation occurs.")
+
+                    Spacer()
+
+                    Text("\(Int(capacityUsage * 100))% Capacity")
+                        .font(.callout.weight(.bold).monospacedDigit())
+                        .foregroundStyle(capacityUsage > 0.8 ? .red : capacityUsage > 0.5 ? .orange : .blue)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.secondary.opacity(0.15))
+
+                            LinearGradient(
+                                colors: [.blue, .purple, capacityUsage > 0.8 ? .red : .orange],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: geo.size.width * capacityUsage)
+                            .clipShape(Capsule())
+                        }
+                    }
+                    .frame(height: 12)
+
+                    HStack {
+                        Text("0 MB")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                        Text("Recommended Handoff (\(model.actionBytes.lillyFileSize))")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(.orange)
+                        Text("Est. **~\(estimatedTurnsRemaining) turns** remaining")
+                            .font(.caption)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.orange.opacity(0.1), in: Capsule())
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(.green)
+                        Text("Handoff saves **~$\(estimatedSavings)** on prompt repeats")
+                            .font(.caption)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.green.opacity(0.1), in: Capsule())
+                }
+            }
+            .padding(16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(.separator.opacity(0.4), lineWidth: 0.5)
+            }
+
+            // Card 3: Session DNA & Engineering Profile
             if let report = model.scanReport, report.sourcePath == session.rolloutPath {
-                VStack(alignment: .leading, spacing: 12) {
+                let toolCount = report.tools.count
+                let msgCount = max(1, report.messages.count)
+                let archetype: (title: String, icon: String, color: Color) = if toolCount > msgCount * 2 {
+                    ("Heavy Code Implementation", "hammer.fill", .blue)
+                } else if toolCount > msgCount {
+                    ("Iterative Debug & Test", "ladybug.fill", .purple)
+                } else {
+                    ("Architectural Discussion", "text.quote", .teal)
+                }
+
+                VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         HStack(spacing: 6) {
-                            Image(systemName: "bubbles.and.sparkles.fill")
+                            Image(systemName: "dna")
                                 .font(.headline)
-                                .foregroundStyle(Color.accentColor)
-                            Text("Context Hygiene & Telemetry Ratio")
+                                .foregroundStyle(archetype.color)
+                            Text("Session DNA & Engineering Profile")
                                 .font(.headline)
                         }
 
-                        LillyInfoTooltipButton(text: "Ratio of high-signal prompt & code facts versus verbose telemetry, build outputs, and duplicate file reads.")
+                        LillyInfoTooltipButton(text: "Analyzes interaction patterns between user prompts, file edits, and system command executions.")
 
                         Spacer()
+
+                        HStack(spacing: 5) {
+                            Image(systemName: archetype.icon)
+                            Text(archetype.title)
+                        }
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(archetype.color.opacity(0.12), in: Capsule())
+                        .foregroundStyle(archetype.color)
                     }
 
-                    let usefulRecords = report.messages.count + report.tools.count
-                    let totalRecs = max(1, report.totalRecords)
-                    let usefulRatio = min(1.0, Double(usefulRecords) / Double(totalRecs))
-                    let noiseRatio = 1.0 - usefulRatio
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Tool Ratio")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            Text(String(format: "%.1f / turn", Double(toolCount) / Double(msgCount)))
+                                .font(.callout.monospacedDigit().weight(.semibold))
+                        }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Useful Context (\(Int(usefulRatio * 100))%)")
-                                .font(.caption.weight(.bold))
+                        Spacer()
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Dialog Turns")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            Text("\(msgCount)")
+                                .font(.callout.monospacedDigit().weight(.semibold))
+                        }
+
+                        Spacer()
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Protected Secrets")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            Text("🛡️ \(report.redactions)")
+                                .font(.callout.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(.green)
-                            Spacer()
-                            Text("Telemetry Noise (\(Int(noiseRatio * 100))%)")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.orange)
                         }
 
-                        GeometryReader { geo in
-                            HStack(spacing: 0) {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color.green)
-                                    .frame(width: geo.size.width * usefulRatio)
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color.orange.opacity(0.8))
-                                    .frame(width: geo.size.width * noiseRatio)
-                            }
-                        }
-                        .frame(height: 10)
-                        .clipShape(Capsule())
-                    }
+                        Spacer()
 
-                    HStack(spacing: 12) {
-                        Label("\(report.messages.count) Dialog turns", systemImage: "bubble.left.and.bubble.right")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Label("\(report.tools.count) Tool executions", systemImage: "hammer")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Label("\(report.redactions) Redacted secrets", systemImage: "lock.shield")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Total Events")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            Text("\(report.totalRecords)")
+                                .font(.callout.monospacedDigit().weight(.semibold))
+                        }
                     }
                 }
                 .padding(16)
@@ -1120,59 +1222,94 @@ private struct SessionDetailModal: View {
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(.separator.opacity(0.4), lineWidth: 0.5)
                 }
-            }
 
-            // Card 3: Growth Velocity & Activity Pace
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: "gauge.with.needle.fill")
-                            .font(.headline)
-                            .foregroundStyle(.orange)
-                        Text("Growth Pace & Health Trend")
-                            .font(.headline)
+                // Card 4: Top Affected Files Heatmap
+                let fileCounts = report.tools.flatMap { $0.affectedFiles }
+                    .reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+                    .sorted { $0.value > $1.value }
+                    .prefix(4)
+
+                if !fileCounts.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            HStack(spacing: 6) {
+                                Image(systemName: "flame.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(.red)
+                                Text("Hotspot Project Files")
+                                    .font(.headline)
+                            }
+
+                            LillyInfoTooltipButton(text: "Files in your repository that underwent the most frequent reads, writes, and inspections during this session.")
+
+                            Spacer()
+                        }
+
+                        let maxEdits = max(1, fileCounts.first?.value ?? 1)
+                        VStack(spacing: 8) {
+                            ForEach(Array(fileCounts), id: \.key) { file, count in
+                                HStack {
+                                    Text(URL(fileURLWithPath: file).lastPathComponent)
+                                        .font(.caption.monospaced().weight(.semibold))
+                                        .lineLimit(1)
+                                        .frame(width: 140, alignment: .leading)
+
+                                    GeometryReader { geo in
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(Color.accentColor.opacity(0.8))
+                                            .frame(width: geo.size.width * (Double(count) / Double(maxEdits)))
+                                    }
+                                    .frame(height: 8)
+
+                                    Text("\(count) ops")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 45, alignment: .trailing)
+                                }
+                            }
+                        }
                     }
-
-                    LillyInfoTooltipButton(text: "Monitors session file size expansion rate and alerts when context threshold is approaching.")
-
-                    Spacer()
-
-                    if let hourly = model.hourlyGrowth(for: session) {
-                        Text("\(hourly.lillyFileSize) / hour")
-                            .font(.callout.monospacedDigit().weight(.bold))
-                            .foregroundStyle(.orange)
+                    .padding(16)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(.separator.opacity(0.4), lineWidth: 0.5)
                     }
                 }
+            }
 
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Current Size")
-                            .font(.caption2.weight(.bold))
+            // Card 5: Smart Session Insights
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.headline)
+                        .foregroundStyle(.yellow)
+                    Text("Smart Session Insights")
+                        .font(.headline)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("💡")
+                        Text("Performing a **Handoff** resets telemetry bloat while keeping your verified code state completely intact.")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text((session.fileSize ?? 0).lillyFileSize)
-                            .font(.title3.monospacedDigit().weight(.bold))
                     }
 
-                    Spacer()
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Warning Threshold")
-                            .font(.caption2.weight(.bold))
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("🔒")
+                        Text("All secrets, tokens, and passwords in telemetry streams are automatically redacted before LLM synthesis.")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(model.warningBytes.lillyFileSize)
-                            .font(.title3.monospacedDigit().weight(.bold))
-                            .foregroundStyle(.orange)
                     }
 
-                    Spacer()
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Handoff Ceiling")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                        Text(model.actionBytes.lillyFileSize)
-                            .font(.title3.monospacedDigit().weight(.bold))
-                            .foregroundStyle(.red)
+                    if capacityUsage > 0.7 {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("⚡")
+                            Text("Session file size has crossed **\(Int(capacityUsage * 100))%** of recommended limit. Creating a new session will improve response latency.")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.orange)
+                        }
                     }
                 }
             }
