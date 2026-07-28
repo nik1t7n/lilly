@@ -160,7 +160,8 @@ final class AppModel: ObservableObject {
     }
 
     var selectedSession: CodexSession? {
-        sessions.first { $0.id == selectedSessionID }
+        get { sessions.first { $0.id == selectedSessionID } }
+        set { selectedSessionID = newValue?.id }
     }
 
     var attentionSessions: [CodexSession] {
@@ -464,7 +465,6 @@ final class AppModel: ObservableObject {
             if let largest = loaded.filter({ !$0.archived }).max(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }) {
                 histories[largest.id] = try await metrics.history(threadID: largest.id)
             }
-            if selectedSessionID == nil { selectedSessionID = visibleSessions.first?.id }
             errorMessage = nil
             await notifyIfNeeded(loaded)
         } catch {

@@ -5,20 +5,11 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        HSplitView {
-            SessionDashboard()
-                .frame(minWidth: 520, idealWidth: 650, maxWidth: .infinity)
-
-            Group {
-                if let session = model.selectedSession {
-                    SessionDetail(session: session)
-                } else {
-                    EmptySessionInspectorView()
-                }
+        SessionDashboard()
+            .frame(minWidth: 960, minHeight: 680)
+            .sheet(item: $model.selectedSession) { session in
+                SessionDetailModal(session: session)
             }
-            .frame(minWidth: 380, idealWidth: 440, maxWidth: 650)
-        }
-        .frame(minWidth: 1040, minHeight: 680)
     }
 }
 
@@ -525,6 +516,51 @@ private struct EmptySessionInspectorView: View {
             description: Text("Choose a session from the list to view size history, analyze context breakdown, and trigger safe handoffs.")
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct SessionDetailModal: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var model: AppModel
+    let session: CodexSession
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Modal Header with Project, Title, Close Button and Esc shortcut
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.projectName)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    Text("Session Context & Handoff Studio")
+                        .font(.headline.weight(.bold))
+                }
+
+                Spacer()
+
+                Button {
+                    model.selectedSessionID = nil
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.escape, modifiers: [])
+                .help("Close (Esc)")
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(.regularMaterial)
+
+            Divider()
+
+            SessionDetail(session: session)
+        }
+        .frame(width: 740, height: 750)
+        .background(.background)
     }
 }
 
