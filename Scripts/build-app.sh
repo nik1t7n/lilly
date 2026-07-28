@@ -5,9 +5,6 @@ project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 configuration=${1:-release}
 output_dir="$project_dir/build"
 app_dir="$output_dir/Lilly.app"
-if [ -e "$app_dir" ]; then
-    app_dir="$output_dir/Lilly-$(date +%Y%m%d-%H%M%S).app"
-fi
 
 cd "$project_dir"
 swift build -c "$configuration"
