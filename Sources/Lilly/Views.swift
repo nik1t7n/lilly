@@ -7,8 +7,26 @@ struct ContentView: View {
     var body: some View {
         SessionDashboard()
             .frame(minWidth: 960, minHeight: 680)
-            .sheet(item: $model.selectedSession) { session in
-                SessionDetailModal(session: session)
+            .overlay {
+                if let session = model.selectedSession {
+                    ZStack {
+                        // Dimmed Backdrop Overlay that closes modal on tap outside
+                        Color.black.opacity(0.35)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                    model.selectedSessionID = nil
+                                }
+                            }
+
+                        // Modal Card Content
+                        SessionDetailModal(session: session)
+                            .shadow(color: .black.opacity(0.4), radius: 30, y: 12)
+                            .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    }
+                    .animation(.spring(response: 0.28, dampingFraction: 0.8), value: model.selectedSessionID)
+                    .transition(.opacity)
+                }
             }
     }
 }
@@ -621,7 +639,12 @@ private struct SessionDetailModal: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .frame(width: 740, height: 750)
-        .background(.background)
+        .background(.background, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(.separator.opacity(0.4), lineWidth: 0.5)
+        }
     }
 
     // MARK: Overview Tab
