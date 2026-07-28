@@ -1655,7 +1655,7 @@ private struct InteractiveActionButton: View {
     }
 }
 
-private struct LillyInfoTooltipButton: View {
+struct LillyInfoTooltipButton: View {
     let text: String
     @State private var isHovered = false
 

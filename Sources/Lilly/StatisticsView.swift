@@ -5,11 +5,21 @@ struct SessionStatisticsView: View {
     let session: CodexSession
     let report: SessionScanReport
     let actionThreshold: Int64
+    private let renderedPoints: [StatisticsRequestPoint]
+    private let renderedCostPoints: [StatisticsRequestPoint]
 
     @State private var metric: Metric = .context
     @State private var selectedSequence: Int?
 
     private var stats: SessionStatistics { report.statistics }
+
+    init(session: CodexSession, report: SessionScanReport, actionThreshold: Int64) {
+        self.session = session
+        self.report = report
+        self.actionThreshold = actionThreshold
+        renderedPoints = Self.compactForDisplay(report.statistics.requestPoints)
+        renderedCostPoints = Self.compactForDisplay(report.statistics.requestPoints.filter { $0.apiCost != nil })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -68,7 +78,17 @@ struct SessionStatisticsView: View {
     }
 
     private var activityChart: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let points = chartPoints
+        let selectedPoint = selectedSequence.flatMap { nearestStatisticsPoint(to: $0, in: points) }
+        let selection = Binding<Int?>(
+            get: { selectedSequence },
+            set: { rawValue in
+                let snapped = rawValue.flatMap { nearestStatisticsPoint(to: $0, in: points)?.lastSequence }
+                if selectedSequence != snapped { selectedSequence = snapped }
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Session activity")
@@ -86,34 +106,52 @@ struct SessionStatisticsView: View {
                 .frame(width: 390)
             }
 
-            if chartPoints.isEmpty {
+            if points.isEmpty {
                 empty("No token-count events were recorded", icon: "chart.xyaxis.line")
             } else {
-                Chart(chartPoints) { point in
-                    AreaMark(
-                        x: .value("Sequence", point.lastSequence),
-                        y: .value(metric.rawValue, metric.value(point))
-                    )
-                    .foregroundStyle(metric.color.opacity(0.10))
-                    .interpolationMethod(.monotone)
+                Chart {
+                    ForEach(points) { point in
+                        AreaMark(
+                            x: .value("Sequence", point.lastSequence),
+                            y: .value(metric.rawValue, metric.value(point))
+                        )
+                        .foregroundStyle(metric.color.opacity(0.10))
+                        .interpolationMethod(.monotone)
 
-                    LineMark(
-                        x: .value("Sequence", point.lastSequence),
-                        y: .value(metric.rawValue, metric.value(point))
-                    )
-                    .foregroundStyle(metric.color)
-                    .lineStyle(.init(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .interpolationMethod(.monotone)
+                        LineMark(
+                            x: .value("Sequence", point.lastSequence),
+                            y: .value(metric.rawValue, metric.value(point))
+                        )
+                        .foregroundStyle(metric.color)
+                        .lineStyle(.init(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .interpolationMethod(.monotone)
+                    }
 
-                    if selectedSequence == point.lastSequence {
-                        RuleMark(x: .value("Selected", point.lastSequence))
+                    if let selectedPoint {
+                        RuleMark(x: .value("Selected", selectedPoint.lastSequence))
                             .foregroundStyle(.secondary.opacity(0.5))
-                            .annotation(position: .top, spacing: 8) {
-                                chartAnnotation(point)
-                            }
                     }
                 }
-                .chartXSelection(value: $selectedSequence)
+                .chartXSelection(value: selection)
+                .chartOverlay { proxy in
+                    GeometryReader { geometry in
+                        if let point = selectedPoint,
+                           let plotFrame = proxy.plotFrame,
+                           let plotX = proxy.position(forX: point.lastSequence) {
+                            let frame = geometry[plotFrame]
+                            chartAnnotation(point)
+                                .frame(width: 148, alignment: .leading)
+                                .offset(
+                                    x: min(
+                                        max(frame.minX + plotX - 74, frame.minX),
+                                        geometry.size.width - 148
+                                    ),
+                                    y: max(0, frame.minY + 8)
+                                )
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
                 .chartYAxis {
                     AxisMarks(position: .leading) { value in
                         AxisGridLine().foregroundStyle(.separator.opacity(0.35))
@@ -267,7 +305,29 @@ struct SessionStatisticsView: View {
     }
 
     private var chartPoints: [StatisticsRequestPoint] {
-        stats.requestPoints.filter { metric != .cost || $0.apiCost != nil }
+        metric == .cost ? renderedCostPoints : renderedPoints
+    }
+
+    private static func compactForDisplay(
+        _ source: [StatisticsRequestPoint],
+        limit: Int = 256
+    ) -> [StatisticsRequestPoint] {
+        var points = source
+        while points.count > limit {
+            var next: [StatisticsRequestPoint] = []
+            next.reserveCapacity((points.count + 1) / 2)
+            var index = 0
+            while index < points.count {
+                if index + 1 < points.count {
+                    next.append(points[index].merged(with: points[index + 1]))
+                } else {
+                    next.append(points[index])
+                }
+                index += 2
+            }
+            points = next
+        }
+        return points
     }
 
     private var modelRows: [StatisticsModelUsage] {
@@ -351,6 +411,24 @@ struct SessionStatisticsView: View {
     }
 }
 
+func nearestStatisticsPoint(
+    to sequence: Int,
+    in points: [StatisticsRequestPoint]
+) -> StatisticsRequestPoint? {
+    guard !points.isEmpty else { return nil }
+    var lower = 0
+    var upper = points.count
+    while lower < upper {
+        let middle = (lower + upper) / 2
+        if points[middle].lastSequence < sequence { lower = middle + 1 } else { upper = middle }
+    }
+    guard lower < points.count else { return points.last }
+    guard lower > 0 else { return points[lower] }
+    let before = points[lower - 1]
+    let after = points[lower]
+    return sequence - before.lastSequence <= after.lastSequence - sequence ? before : after
+}
+
 private enum Metric: String, CaseIterable, Identifiable {
     case context = "Context"
     case tokens = "Tokens"
@@ -389,7 +467,7 @@ private struct StatisticPanel<Content: View>: View {
             HStack(spacing: 7) {
                 Image(systemName: icon).foregroundStyle(.tint)
                 Text(title).font(.headline)
-                StatisticsHelp(text: help)
+                LillyInfoTooltipButton(text: help)
             }
             content
         }
@@ -410,14 +488,6 @@ private struct Signal: View {
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(color.opacity(0.075), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-    }
-}
-
-private struct StatisticsHelp: View {
-    let text: String
-    var body: some View {
-        Image(systemName: "info.circle").font(.caption).foregroundStyle(.tertiary)
-            .help(text).accessibilityLabel(text)
     }
 }
 

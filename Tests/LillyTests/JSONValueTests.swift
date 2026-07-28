@@ -64,6 +64,14 @@ final class JSONValueTests: XCTestCase {
         XCTAssertLessThanOrEqual(characters, 540_000)
         XCTAssertTrue(evidence.contains { $0.text.contains("kind: message") && $0.text.contains("role: user") })
         XCTAssertTrue(evidence.contains { $0.text.contains("kind: tool_evidence") })
+
+        let points = report.statistics.requestPoints
+        if points.count >= 2 {
+            let before = points[0]
+            let after = points[1]
+            let midpoint = before.lastSequence + (after.lastSequence - before.lastSequence) / 2
+            XCTAssertEqual(nearestStatisticsPoint(to: midpoint, in: points), before)
+        }
     }
 
     func testIncrementalScannerAppendsOnlyNewBytesFromRealSession() async throws {
