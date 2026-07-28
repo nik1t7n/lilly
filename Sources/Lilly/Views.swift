@@ -801,10 +801,6 @@ private struct SessionDetailModal: View {
         }
         .frame(width: 740, height: 750)
         .background(.background)
-        .overlay(alignment: .bottomTrailing) {
-            WorkflowShelf()
-                .padding(16)
-        }
         .onAppear {
             if model.workflowState(for: session.id)?.stage.isRunning == true {
                 inspectorTab = .handoff
