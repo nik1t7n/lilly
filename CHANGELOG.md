@@ -4,6 +4,13 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-07-28
+
+### Fixed
+
+- Source installation now closes every process running the target Lilly bundle before replacement and relaunches exactly one updated instance.
+- Updated builds relaunch through macOS Launch Services and remain alive after the installer exits.
+
 ## [0.1.1] - 2026-07-28
 
 ### Added
@@ -31,6 +38,7 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 - Browser and device-code authentication delegated to the Codex App Server.
 - Light, dark, and system themes, menu-bar status, notifications, and launch-at-login support.
 
-[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/nik1t7n/lilly/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/nik1t7n/lilly/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nik1t7n/lilly/releases/tag/v0.1.0

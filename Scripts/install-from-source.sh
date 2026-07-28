@@ -14,7 +14,7 @@ cleanup() {
     rm -rf -- "$stage"
     if [[ $replacement_started == 1 && $completed == 0 && ! -d $destination && -d $rollback ]]; then
         ditto "$rollback" "$destination"
-        "$destination/Contents/MacOS/Lilly" >/dev/null 2>&1 &
+        /usr/bin/open -n "$destination"
     fi
 }
 trap cleanup EXIT
@@ -42,16 +42,24 @@ rm -rf -- "$stage"
 ditto build/Lilly.app "$stage"
 codesign --verify --strict --verbose=2 "$stage"
 
-if [[ -n $existing_pid ]] && kill -0 "$existing_pid" 2>/dev/null; then
-    kill -TERM "$existing_pid"
+running_pids=$({
+    [[ -n $existing_pid ]] && echo "$existing_pid"
+    pgrep -f -x "$destination/Contents/MacOS/Lilly" || true
+} | sort -u)
+if [[ -n $running_pids ]]; then
+    for pid in $running_pids; do kill -TERM "$pid" 2>/dev/null || true; done
     for _ in {1..60}; do
-        kill -0 "$existing_pid" 2>/dev/null || break
+        still_running=0
+        for pid in $running_pids; do kill -0 "$pid" 2>/dev/null && still_running=1; done
+        [[ $still_running == 0 ]] && break
         sleep 0.5
     done
-    kill -0 "$existing_pid" 2>/dev/null && {
-        echo "Lilly did not quit; the existing app was left untouched" >&2
-        exit 1
-    }
+    for pid in $running_pids; do
+        kill -0 "$pid" 2>/dev/null && {
+            echo "Lilly did not quit; the existing app was left untouched" >&2
+            exit 1
+        }
+    done
 fi
 
 mkdir -p "$rollback_root"
@@ -64,14 +72,19 @@ replacement_started=1
 rm -rf -- "$destination"
 mv "$stage" "$destination"
 
-"$destination/Contents/MacOS/Lilly" >/dev/null 2>&1 &
-new_pid=$!
-sleep 4
-if ! kill -0 "$new_pid" 2>/dev/null; then
+/usr/bin/open -n "$destination"
+new_pid=
+for _ in {1..20}; do
+    new_pid=$(pgrep -f -x "$destination/Contents/MacOS/Lilly" | head -1 || true)
+    [[ -n $new_pid ]] && break
+    sleep 0.25
+done
+sleep 2
+if [[ -z $new_pid ]] || ! kill -0 "$new_pid" 2>/dev/null; then
     rm -rf -- "$destination"
     if [[ -d $rollback ]]; then
         ditto "$rollback" "$destination"
-        "$destination/Contents/MacOS/Lilly" >/dev/null 2>&1 &
+        /usr/bin/open -n "$destination"
     fi
     echo "The updated Lilly failed to launch; the previous app was restored" >&2
     exit 1
