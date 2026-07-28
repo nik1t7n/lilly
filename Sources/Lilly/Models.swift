@@ -177,7 +177,29 @@ struct AccountSummary: Sendable {
     var label = "Codex"
     var detail = "Connection not checked"
     var connected = false
+    var email: String?
+    var planType: String?
+    var authMode: String?
     var rateLimitUsedPercent: Int?
+}
+
+enum CodexLoginMethod: String, Sendable {
+    case browser
+    case deviceCode
+}
+
+struct CodexLoginAttempt: Equatable, Sendable {
+    let id: String
+    let method: CodexLoginMethod
+    let url: URL
+    let userCode: String?
+}
+
+enum CodexLoginState: Equatable, Sendable {
+    case idle
+    case starting(CodexLoginMethod)
+    case waiting(CodexLoginAttempt)
+    case failed(String)
 }
 
 struct CodexModelOption: Identifiable, Hashable, Sendable {

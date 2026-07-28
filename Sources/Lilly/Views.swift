@@ -1424,6 +1424,7 @@ struct MenuBarView: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showSignOutConfirmation = false
 
     var body: some View {
         Form {
@@ -1506,7 +1507,7 @@ struct SettingsView: View {
 
             Section("Codex") {
                 LabeledContent("Status", value: model.connectionState.label)
-                LabeledContent("Account", value: model.account.detail)
+                CodexAccountControls(showSignOutConfirmation: $showSignOutConfirmation)
                 LabeledContent("CODEX_HOME") {
                     Text(model.codexHomePath)
                         .lineLimit(1)
@@ -1547,8 +1548,18 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .task { await model.refreshAccount() }
         .onChange(of: model.warningMegabytes) { _, _ in model.validateThresholds() }
         .onChange(of: model.actionMegabytes) { _, _ in model.validateThresholds() }
+        .confirmationDialog(
+            "Sign out of Codex?",
+            isPresented: $showSignOutConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
+        } message: {
+            Text("Lilly and other Codex clients using this CODEX_HOME will need you to sign in again.")
+        }
         .padding(12)
         .frame(width: 540, height: 620)
     }
@@ -1561,6 +1572,107 @@ struct SettingsView: View {
         panel.prompt = "Use this folder"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await model.setCodexHome(url.path) }
+    }
+}
+
+private struct CodexAccountControls: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var showSignOutConfirmation: Bool
+
+    var body: some View {
+        if model.account.connected {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.account.email ?? "ChatGPT account connected")
+                        .font(.body.weight(.medium))
+                    HStack(spacing: 6) {
+                        if let plan = model.account.planType { Text(plan.capitalized) }
+                        if let authMode = model.account.authMode { Text(authMode == "chatgpt" ? "ChatGPT" : authMode) }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+
+            HStack {
+                if let used = model.account.rateLimitUsedPercent {
+                    Text("Weekly usage: \(used)%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Refresh") { Task { await model.refreshAccount() } }
+                Button("Sign Out", role: .destructive) { showSignOutConfirmation = true }
+            }
+        } else {
+            switch model.loginState {
+            case .idle:
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Connect your ChatGPT account to analyze sessions and create handoffs.")
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Button("Continue with ChatGPT") { model.signIn(to: .browser) }
+                            .buttonStyle(.borderedProminent)
+                        Button("Use Device Code") { model.signIn(to: .deviceCode) }
+                    }
+                }
+
+            case .starting(let method):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(method == .browser ? "Preparing browser sign-in…" : "Requesting device code…")
+                    Spacer()
+                    Button("Cancel") { Task { await model.cancelLogin() } }
+                }
+
+            case .waiting(let attempt):
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(attempt.method == .browser ? "Complete sign-in in your browser" : "Enter this code on the OpenAI sign-in page")
+                    }
+                    if let code = attempt.userCode {
+                        Text(code)
+                            .font(.title3.monospaced().weight(.bold))
+                            .textSelection(.enabled)
+                    }
+                    HStack {
+                        Button(attempt.method == .browser ? "Open Browser Again" : "Open Sign-In Page") {
+                            model.reopenLoginPage()
+                        }
+                        if let code = attempt.userCode {
+                            Button("Copy Code") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(code, forType: .string)
+                            }
+                        }
+                        Spacer()
+                        Button("Cancel") { Task { await model.cancelLogin() } }
+                    }
+                }
+
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Sign-in failed", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    HStack {
+                        Button("Try Browser Sign-In") { model.signIn(to: .browser) }
+                        Button("Try Device Code") { model.signIn(to: .deviceCode) }
+                    }
+                }
+            }
+        }
+
+        Text("Codex stores and refreshes credentials. Lilly never reads or saves your tokens.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }
 

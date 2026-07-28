@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import ServiceManagement
 import UserNotifications
 
@@ -13,6 +14,7 @@ final class AppModel: ObservableObject {
     }
     @Published var connectionState: AppConnectionState = .starting
     @Published var account = AccountSummary()
+    @Published var loginState: CodexLoginState = .idle
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var searchInput = "" {
@@ -81,6 +83,7 @@ final class AppModel: ObservableObject {
     private var monitor: SessionFileMonitor?
     private var refreshTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var loginTask: Task<Void, Never>?
     private let pageSize = 10
 
     init() {
@@ -205,7 +208,11 @@ final class AppModel: ObservableObject {
             }
             await refresh(codexHome: codexHome)
             await refreshAccount()
-            try await refreshModels()
+            if account.connected {
+                try await refreshModels()
+            } else {
+                availableModels = []
+            }
             if notificationsEnabled { await requestNotificationPermission() }
             await appServer.shutdown()
         } catch {
@@ -223,16 +230,77 @@ final class AppModel: ObservableObject {
         do {
             try await appServer.start()
             let response = try await appServer.account()
-            let connected = response["account"] != nil && response["account"] != .null
+            let accountValue = response["account"]
+            let connected = accountValue != nil && accountValue != .null
             var updated = AccountSummary()
             updated.connected = connected
-            updated.detail = connected ? "ChatGPT/Codex authorization active" : "Sign in to Codex"
+            updated.email = accountValue?["email"]?.stringValue
+            updated.planType = accountValue?["planType"]?.stringValue
+            updated.authMode = accountValue?["type"]?.stringValue
+            updated.detail = connected ? (updated.email ?? "ChatGPT account connected") : "Sign in to Codex"
             if let limits = try? await appServer.rateLimits() {
                 updated.rateLimitUsedPercent = limits["rateLimits"]?["primary"]?["usedPercent"]?.intValue
             }
             account = updated
         } catch {
             account.detail = error.localizedDescription
+        }
+    }
+
+    func signIn(to method: CodexLoginMethod) {
+        loginTask?.cancel()
+        loginState = .starting(method)
+        loginTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await appServer.start()
+                let attempt = try await appServer.startChatGPTLogin(method: method)
+                guard !Task.isCancelled else { return }
+                loginState = .waiting(attempt)
+                NSWorkspace.shared.open(attempt.url)
+                try await appServer.waitForLogin(id: attempt.id)
+                guard !Task.isCancelled else { return }
+                await refreshAccount()
+                if account.connected { try await refreshModels() }
+                loginState = .idle
+            } catch {
+                guard !Task.isCancelled else { return }
+                loginState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func reopenLoginPage() {
+        guard case .waiting(let attempt) = loginState else { return }
+        NSWorkspace.shared.open(attempt.url)
+    }
+
+    func cancelLogin() async {
+        guard case .waiting(let attempt) = loginState else {
+            loginTask?.cancel()
+            loginState = .idle
+            return
+        }
+        loginTask?.cancel()
+        do {
+            try await appServer.cancelLogin(id: attempt.id)
+        } catch {
+            loginState = .failed(error.localizedDescription)
+            return
+        }
+        loginState = .idle
+    }
+
+    func signOut() async {
+        loginTask?.cancel()
+        do {
+            try await appServer.start()
+            try await appServer.logout()
+            account = AccountSummary(detail: "Sign in to Codex")
+            availableModels = []
+            loginState = .idle
+        } catch {
+            loginState = .failed(error.localizedDescription)
         }
     }
 

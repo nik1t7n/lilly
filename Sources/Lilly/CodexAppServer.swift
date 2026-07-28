@@ -7,6 +7,8 @@ actor CodexAppServer {
     private var continuations: [Int: CheckedContinuation<JSONValue, Error>] = [:]
     private var turnContinuations: [String: CheckedContinuation<String, Error>] = [:]
     private var completedTurns: [String: Result<String, Error>] = [:]
+    private var loginContinuations: [String: CheckedContinuation<Void, Error>] = [:]
+    private var completedLogins: [String: Result<Void, Error>] = [:]
     private var readerTask: Task<Void, Never>?
     private var stderrTask: Task<Void, Never>?
     private(set) var codexHome: String?
@@ -76,8 +78,56 @@ actor CodexAppServer {
         try send(RPCRequest(id: nil, method: "initialized", params: .object([:])))
     }
 
-    func account() async throws -> JSONValue {
-        try await request("account/read", params: .object([:]))
+    func account(refreshToken: Bool = false) async throws -> JSONValue {
+        try await request("account/read", params: .object(["refreshToken": .bool(refreshToken)]))
+    }
+
+    func startChatGPTLogin(method: CodexLoginMethod) async throws -> CodexLoginAttempt {
+        let response: JSONValue
+        switch method {
+        case .browser:
+            response = try await request(
+                "account/login/start",
+                params: .object([
+                    "type": .string("chatgpt"),
+                    "useHostedLoginSuccessPage": .bool(true),
+                    "appBrand": .string("chatgpt")
+                ])
+            )
+        case .deviceCode:
+            response = try await request(
+                "account/login/start",
+                params: .object(["type": .string("chatgptDeviceCode")])
+            )
+        }
+        guard let loginID = response["loginId"]?.stringValue else {
+            throw LillyError.invalidResponse("account/login/start did not return a login identifier")
+        }
+        let urlString = response[method == .browser ? "authUrl" : "verificationUrl"]?.stringValue
+        guard let urlString, let url = URL(string: urlString) else {
+            throw LillyError.invalidResponse("account/login/start did not return a valid sign-in URL")
+        }
+        return CodexLoginAttempt(
+            id: loginID,
+            method: method,
+            url: url,
+            userCode: response["userCode"]?.stringValue
+        )
+    }
+
+    func waitForLogin(id: String) async throws {
+        if let completed = completedLogins.removeValue(forKey: id) { return try completed.get() }
+        return try await withCheckedThrowingContinuation { continuation in
+            loginContinuations[id] = continuation
+        }
+    }
+
+    func cancelLogin(id: String) async throws {
+        _ = try await request("account/login/cancel", params: .object(["loginId": .string(id)]))
+    }
+
+    func logout() async throws {
+        _ = try await request("account/logout", params: .object([:]))
     }
 
     func rateLimits() async throws -> JSONValue {
@@ -238,6 +288,11 @@ actor CodexAppServer {
             return
         }
 
+        if response.method == "account/login/completed", let params = response.params {
+            completeLogin(params)
+            return
+        }
+
         guard let id = response.id,
               let continuation = continuations.removeValue(forKey: id) else { return }
 
@@ -257,8 +312,26 @@ actor CodexAppServer {
         let turns = turnContinuations.values
         turnContinuations.removeAll()
         for continuation in turns { continuation.resume(throwing: error) }
+        let logins = loginContinuations.values
+        loginContinuations.removeAll()
+        for continuation in logins { continuation.resume(throwing: error) }
         process = nil
         input = nil
+    }
+
+    private func completeLogin(_ params: JSONValue) {
+        guard let loginID = params["loginId"]?.stringValue else { return }
+        let result: Result<Void, Error>
+        if params["success"]?.boolValue == true {
+            result = .success(())
+        } else {
+            result = .failure(LillyError.rpc(params["error"]?.stringValue ?? "Sign-in was not completed"))
+        }
+        if let continuation = loginContinuations.removeValue(forKey: loginID) {
+            continuation.resume(with: result)
+        } else {
+            completedLogins[loginID] = result
+        }
     }
 
     private func completeTurn(_ params: JSONValue) {
