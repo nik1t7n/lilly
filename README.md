@@ -30,8 +30,11 @@ Lilly first removes repeated telemetry, raw reasoning records, redundant tool tr
 The result is a new Codex session that can continue the work without carrying the entire historical rollout.
 
 <p align="center">
-  <img src="docs/images/lilly-context.png" width="49%" alt="Lilly context breakdown">
-  <img src="docs/images/lilly-statistics.png" width="49%" alt="Lilly session statistics">
+  <img src="docs/images/lilly-context.png" width="100%" alt="Lilly context breakdown">
+</p>
+
+<p align="center">
+  <img src="docs/images/lilly-statistics.png" width="100%" alt="Lilly session statistics">
 </p>
 
 <p align="center">
