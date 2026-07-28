@@ -43,6 +43,7 @@ struct SessionScanReport: Sendable {
     let evidenceStorePath: String
     let fileDigest: String
     let scanGeneration: String
+    let statistics: SessionStatistics
 }
 
 actor SessionScanner {
@@ -129,6 +130,7 @@ actor SessionScanner {
                         try autoreleasepool {
                             try consume(
                                 buffer,
+                                recordBytes: Int64(buffer.count + 1),
                                 recordNumber: totalRecords,
                                 state: state,
                                 spill: spill,
@@ -170,6 +172,7 @@ actor SessionScanner {
             try autoreleasepool {
                 try consume(
                     buffer,
+                    recordBytes: Int64(buffer.count),
                     recordNumber: totalRecords,
                     state: state,
                     spill: spill,
@@ -206,7 +209,8 @@ actor SessionScanner {
             tools: retainedTools,
             evidenceStorePath: spill.path,
             fileDigest: fileDigest,
-            scanGeneration: checkpoint?.scanGeneration ?? UUID().uuidString
+            scanGeneration: checkpoint?.scanGeneration ?? UUID().uuidString,
+            statistics: state.statistics
         )
         try saveCheckpoint(.init(report: report, state: state, retainedMessages: retainedMessages, retainedTools: retainedTools), url: url)
         return report
@@ -214,13 +218,27 @@ actor SessionScanner {
 
     private func consume(
         _ line: Data,
+        recordBytes: Int64,
         recordNumber: Int,
         state: ScanAccumulator,
         spill: EvidenceSpillStore,
     ) throws {
+        state.observedBytes += recordBytes
         let prefix = String(decoding: line.prefix(768), as: UTF8.self)
         if prefix.contains("\"type\":\"compacted\"") {
-            addCategory("compacted", bytes: Int64(line.count + 1), into: &state.categories)
+            addCategory("compacted", bytes: recordBytes, into: &state.categories)
+            let timestamp = decodedTimestamp(line)
+            state.statistics.compactions += 1
+            appendStory(
+                .init(
+                    id: "compacted_\(recordNumber)",
+                    timestamp: timestamp,
+                    kind: .compaction,
+                    title: "Context compacted",
+                    detail: "Codex recorded a context compaction."
+                ),
+                state: state
+            )
             let fragment = redactor.redact(String(decoding: line.prefix(maxRetainedText), as: UTF8.self))
             state.redactions += fragment.replacements
             state.latestCompacted = SessionScanReport.Message(
@@ -233,24 +251,28 @@ actor SessionScanner {
             return
         }
         if prefix.contains("\"type\":\"response_item\"") && prefix.contains("\"type\":\"reasoning\"") {
-            addCategory("response_item/reasoning", bytes: Int64(line.count + 1), into: &state.categories)
+            addCategory("response_item/reasoning", bytes: recordBytes, into: &state.categories)
             return
         }
         if prefix.contains("\"type\":\"event_msg\"") && prefix.contains("\"type\":\"token_count\"") {
-            addCategory("event_msg/token_count", bytes: Int64(line.count + 1), into: &state.categories)
+            addCategory("event_msg/token_count", bytes: recordBytes, into: &state.categories)
+            consumeTokenCount(line, recordNumber: recordNumber, state: state)
             return
         }
         if prefix.contains("\"type\":\"event_msg\"") {
             let payloadType = nestedType(in: prefix) ?? "unknown"
-            addCategory("event_msg/\(payloadType)", bytes: Int64(line.count + 1), into: &state.categories)
+            addCategory("event_msg/\(payloadType)", bytes: recordBytes, into: &state.categories)
+            consumeEvent(line, payloadType: payloadType, recordNumber: recordNumber, state: state)
             return
         }
         if prefix.contains("\"type\":\"turn_context\"") {
-            addCategory("turn_context", bytes: Int64(line.count + 1), into: &state.categories)
+            addCategory("turn_context", bytes: recordBytes, into: &state.categories)
+            consumeTurnContext(line, recordNumber: recordNumber, state: state)
             return
         }
         if prefix.contains("\"type\":\"session_meta\"") {
-            addCategory("session_meta", bytes: Int64(line.count + 1), into: &state.categories)
+            addCategory("session_meta", bytes: recordBytes, into: &state.categories)
+            consumeSessionMeta(line, recordNumber: recordNumber, state: state)
             return
         }
         guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
@@ -261,7 +283,7 @@ actor SessionScanner {
         let payload = json["payload"] as? [String: Any] ?? [:]
         let payloadType = payload["type"] as? String
         let category = payloadType.map { "\(outerType)/\($0)" } ?? outerType
-        addCategory(category, bytes: Int64(line.count + 1), into: &state.categories)
+        addCategory(category, bytes: recordBytes, into: &state.categories)
 
         let timestamp = (json["timestamp"] as? String).flatMap(isoDate.date(from:))
         let source = "line_\(recordNumber)"
@@ -292,6 +314,7 @@ actor SessionScanner {
             if state.toolCalls.count < 4_096 {
                 state.toolCalls[callID] = ToolCall(name: name, timestamp: timestamp, input: rawInput, source: source)
             }
+            recordToolCall(name: name, input: rawInput ?? "", state: state)
             return
         }
 
@@ -299,6 +322,16 @@ actor SessionScanner {
             guard let callID = payload["call_id"] as? String else { return }
             let call = state.toolCalls.removeValue(forKey: callID)
             let output = toolOutput(payload)
+            if let call {
+                recordToolOutput(
+                    name: call.name,
+                    output: output,
+                    bytes: rawToolOutputBytes(payload),
+                    timestamp: timestamp,
+                    recordNumber: recordNumber,
+                    state: state
+                )
+            }
             let cleaned = redactor.redact(String(output.prefix(maxRetainedText)))
             state.redactions += cleaned.replacements
             let tool = card(callID: callID, call: call, output: cleaned.text, source: source, timestamp: timestamp)
@@ -306,6 +339,354 @@ actor SessionScanner {
                 try spillIfImportant(evicted, into: spill)
             }
         }
+    }
+
+    private func consumeTokenCount(_ line: Data, recordNumber: Int, state: ScanAccumulator) {
+        guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let payload = json["payload"] as? [String: Any],
+              let info = payload["info"] as? [String: Any],
+              let cumulativeObject = info["total_token_usage"] as? [String: Any] else { return }
+        let cumulative = tokenUsage(cumulativeObject)
+        let last = (info["last_token_usage"] as? [String: Any]).map(tokenUsage)
+        let delta: TokenUsage
+        if let previous = state.previousCumulativeUsage {
+            let candidate = cumulative - previous
+            if candidate.isNonNegative {
+                guard candidate.total > 0 else {
+                    state.previousCumulativeUsage = cumulative
+                    return
+                }
+                delta = candidate
+            } else if let last, last.total > 0 {
+                delta = last
+            } else {
+                state.previousCumulativeUsage = cumulative
+                return
+            }
+        } else if let last, last.total > 0 {
+            delta = last
+        } else {
+            delta = cumulative
+        }
+        state.previousCumulativeUsage = cumulative
+        guard delta.total > 0 else { return }
+
+        let timestamp = (json["timestamp"] as? String).flatMap(isoDate.date(from:))
+        let contextWindow = number(info["model_context_window"])
+        let ratio = contextWindow > 0 ? Double(delta.input) / Double(contextWindow) : 0
+        state.requestSequence += 1
+        let price = OpenAIPricingCatalog.price(
+            model: state.currentModel,
+            serviceTier: state.currentServiceTier,
+            usage: delta
+        )
+        let point = StatisticsRequestPoint(
+            firstSequence: state.requestSequence,
+            lastSequence: state.requestSequence,
+            timestamp: timestamp,
+            requestCount: 1,
+            model: state.currentModel,
+            effort: state.currentEffort,
+            serviceTier: state.currentServiceTier,
+            usage: delta,
+            contextWindow: contextWindow,
+            peakContextRatio: ratio,
+            apiCost: price?.cost,
+            sourceBytes: state.observedBytes
+        )
+
+        var statistics = state.statistics
+        statistics.usage = statistics.usage + delta
+        statistics.requestCount += 1
+        statistics.peakContextRatio = max(statistics.peakContextRatio, ratio)
+        if ratio >= statistics.peakContextRatio {
+            statistics.peakContextTokens = delta.input
+            statistics.peakContextWindow = contextWindow
+        }
+        if let price {
+            statistics.pricedRequestCount += 1
+            statistics.apiCost += price.cost
+            statistics.cacheSavings += price.noCacheCost - price.cost
+            statistics.longContextPremium += max(0, price.cost - price.shortContextCost)
+            if price.isLongContext { statistics.longContextRequests += 1 }
+        } else {
+            statistics.unpricedRequestCount += 1
+        }
+
+        var model = statistics.modelUsage[state.currentModel]
+            ?? .init(model: state.currentModel)
+        model.requests += 1
+        model.usage = model.usage + delta
+        if let price {
+            model.pricedRequests += 1
+            model.apiCost += price.cost
+            model.cacheSavings += price.noCacheCost - price.cost
+            model.longContextPremium += max(0, price.cost - price.shortContextCost)
+        } else {
+            model.unpricedRequests += 1
+        }
+        statistics.modelUsage[state.currentModel] = model
+        statistics.requestPoints.append(point)
+        compactRequestPoints(&statistics.requestPoints)
+        if statistics.maxRequest == nil || delta.total > statistics.maxRequest?.usage.total ?? 0 {
+            statistics.maxRequest = point
+        }
+        state.statistics = statistics
+    }
+
+    private func consumeTurnContext(_ line: Data, recordNumber: Int, state: ScanAccumulator) {
+        guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let payload = json["payload"] as? [String: Any] else { return }
+        let timestamp = (json["timestamp"] as? String).flatMap(isoDate.date(from:))
+        let model = payload["model"] as? String ?? state.currentModel
+        let effort = payload["effort"] as? String
+            ?? (payload["reasoning_effort"] as? String)
+            ?? state.currentEffort
+        if state.currentModel != "Unknown", model != state.currentModel {
+            state.statistics.modelSwitches += 1
+            appendStory(
+                .init(
+                    id: "model_\(recordNumber)",
+                    timestamp: timestamp,
+                    kind: .model,
+                    title: "Model changed to \(model)",
+                    detail: "Reasoning effort: \(effort)."
+                ),
+                state: state
+            )
+        }
+        state.currentModel = model
+        state.currentEffort = effort
+    }
+
+    private func consumeSessionMeta(_ line: Data, recordNumber: Int, state: ScanAccumulator) {
+        guard state.statistics.forkedFromID == nil,
+              let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let payload = json["payload"] as? [String: Any],
+              let parent = payload["forked_from_id"] as? String, !parent.isEmpty else { return }
+        state.statistics.forkedFromID = parent
+        appendStory(
+            .init(
+                id: "fork_\(recordNumber)",
+                timestamp: (json["timestamp"] as? String).flatMap(isoDate.date(from:)),
+                kind: .fork,
+                title: "Inherited history detected",
+                detail: "This rollout was forked from \(parent)."
+            ),
+            state: state
+        )
+    }
+
+    private func consumeEvent(
+        _ line: Data,
+        payloadType: String,
+        recordNumber: Int,
+        state: ScanAccumulator
+    ) {
+        guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let payload = json["payload"] as? [String: Any] else { return }
+        let timestamp = (json["timestamp"] as? String).flatMap(isoDate.date(from:))
+        switch payloadType {
+        case "task_complete":
+            let turnID = payload["turn_id"] as? String ?? "turn_\(recordNumber)"
+            let duration = optionalNumber(payload["duration_ms"])
+            let ttft = optionalNumber(payload["time_to_first_token_ms"])
+            let growth = state.lastCompletedTurnBytes.map { max(0, state.observedBytes - $0) }
+            state.lastCompletedTurnBytes = state.observedBytes
+            let turn = StatisticsTurnPoint(
+                turnID: turnID,
+                timestamp: timestamp,
+                durationMS: duration,
+                timeToFirstTokenMS: ttft,
+                sourceBytes: state.observedBytes,
+                growthBytes: growth
+            )
+            state.statistics.completedTurns += 1
+            if let duration { state.statistics.totalTurnDurationMS += duration }
+            if let ttft {
+                state.statistics.totalTimeToFirstTokenMS += ttft
+                state.statistics.timedTurns += 1
+            }
+            appendBounded(turn, to: &state.statistics.recentTurns, limit: 128)
+            appendStory(
+                .init(
+                    id: "turn_\(turnID)_\(recordNumber)",
+                    timestamp: timestamp,
+                    kind: .turn,
+                    title: "Turn completed",
+                    detail: duration.map { "Finished in \(durationLabel($0))." } ?? "Completion recorded by Codex."
+                ),
+                state: state
+            )
+        case "context_compacted":
+            // A matching top-level compacted record carries the durable count.
+            break
+        case "thread_settings_applied":
+            guard let settings = payload["thread_settings"] as? [String: Any] else { return }
+            if let tier = settings["service_tier"] as? String { state.currentServiceTier = tier }
+            if let model = settings["model"] as? String { state.currentModel = model }
+            if let effort = settings["reasoning_effort"] as? String { state.currentEffort = effort }
+        default:
+            break
+        }
+    }
+
+    private func recordToolCall(name: String, input: String, state: ScanAccumulator) {
+        var tool = state.statistics.toolUsage[name] ?? .init(name: name)
+        tool.calls += 1
+        let signature = SHA256.hash(data: Data("\(name)\0\(input)".utf8)).hex
+        if let previous = state.toolSignatures[signature], previous > 0 {
+            tool.repeatedCalls += 1
+        }
+        if state.toolSignatures.count < 4_096 || state.toolSignatures[signature] != nil {
+            state.toolSignatures[signature, default: 0] += 1
+        }
+        state.statistics.toolUsage[name] = tool
+        for path in explicitFiles(in: input) {
+            var file = state.statistics.fileUsage[path] ?? .init(path: path)
+            file.references += 1
+            state.statistics.fileUsage[path] = file
+        }
+    }
+
+    private func recordToolOutput(
+        name: String,
+        output: String,
+        bytes: Int64,
+        timestamp: Date?,
+        recordNumber: Int,
+        state: ScanAccumulator
+    ) {
+        var tool = state.statistics.toolUsage[name] ?? .init(name: name)
+        tool.completed += 1
+        tool.outputBytes += bytes
+        let failed = hasExplicitFailure(output)
+        if failed { tool.observedFailures += 1 }
+        state.statistics.toolUsage[name] = tool
+        if bytes > state.statistics.largestToolOutputBytes {
+            state.statistics.largestToolOutputBytes = bytes
+            state.statistics.largestToolName = name
+        }
+        if failed {
+            appendStory(
+                .init(
+                    id: "failure_\(recordNumber)",
+                    timestamp: timestamp,
+                    kind: .failure,
+                    title: "\(name) reported a failure",
+                    detail: "The tool output contained an explicit failure or non-zero exit marker."
+                ),
+                state: state
+            )
+        }
+        if bytes >= 1_000_000 {
+            appendStory(
+                .init(
+                    id: "large_output_\(recordNumber)",
+                    timestamp: timestamp,
+                    kind: .largeOutput,
+                    title: "Large output from \(name)",
+                    detail: "The persisted tool result was \(bytes.lillyFileSize)."
+                ),
+                state: state
+            )
+        }
+    }
+
+    private func tokenUsage(_ object: [String: Any]) -> TokenUsage {
+        .init(
+            input: number(object["input_tokens"]),
+            cachedInput: number(object["cached_input_tokens"]),
+            cacheWriteInput: number(object["cache_write_input_tokens"]),
+            output: number(object["output_tokens"]),
+            reasoningOutput: number(object["reasoning_output_tokens"]),
+            total: number(object["total_tokens"])
+        )
+    }
+
+    private func number(_ value: Any?) -> Int64 {
+        (value as? NSNumber)?.int64Value ?? 0
+    }
+
+    private func optionalNumber(_ value: Any?) -> Int64? {
+        (value as? NSNumber)?.int64Value
+    }
+
+    private func decodedTimestamp(_ line: Data) -> Date? {
+        guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let raw = json["timestamp"] as? String else { return nil }
+        return isoDate.date(from: raw)
+    }
+
+    private func compactRequestPoints(_ points: inout [StatisticsRequestPoint]) {
+        guard points.count > 2_048 else { return }
+        var compacted: [StatisticsRequestPoint] = []
+        compacted.reserveCapacity((points.count + 1) / 2)
+        var index = 0
+        while index < points.count {
+            if index + 1 < points.count {
+                compacted.append(points[index].merged(with: points[index + 1]))
+            } else {
+                compacted.append(points[index])
+            }
+            index += 2
+        }
+        points = compacted
+    }
+
+    private func appendStory(_ event: StatisticsStoryEvent, state: ScanAccumulator) {
+        appendBounded(event, to: &state.statistics.story, limit: 96)
+    }
+
+    private func appendBounded<Element>(_ value: Element, to values: inout [Element], limit: Int) {
+        values.append(value)
+        if values.count > limit { values.removeFirst(values.count - limit) }
+    }
+
+    private func durationLabel(_ milliseconds: Int64) -> String {
+        let seconds = milliseconds / 1_000
+        if seconds < 60 { return "\(seconds)s" }
+        let minutes = seconds / 60
+        return minutes < 60 ? "\(minutes)m \(seconds % 60)s" : "\(minutes / 60)h \(minutes % 60)m"
+    }
+
+    private func hasExplicitFailure(_ output: String) -> Bool {
+        let lower = output.lowercased()
+        if lower.contains("script failed") || lower.contains("process failed") || lower.contains("iserror\":true") {
+            return true
+        }
+        let patterns = [
+            #"exit(?:ed)?(?: with)? code[: ]+([1-9][0-9]*)"#,
+            #"\"exit_code\"\s*:\s*([1-9][0-9]*)"#,
+            #"process exit code[: ]+([1-9][0-9]*)"#
+        ]
+        return patterns.contains { pattern in
+            lower.range(of: pattern, options: .regularExpression) != nil
+        }
+    }
+
+    private func explicitFiles(in input: String) -> Set<String> {
+        var files = Set(affectedFiles(in: input))
+        guard let data = input.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) else { return files }
+        collectFiles(json, key: nil, into: &files)
+        return files
+    }
+
+    private func collectFiles(_ value: Any, key: String?, into files: inout Set<String>) {
+        if let object = value as? [String: Any] {
+            for (childKey, child) in object { collectFiles(child, key: childKey, into: &files) }
+            return
+        }
+        if let array = value as? [Any] {
+            for child in array { collectFiles(child, key: key, into: &files) }
+            return
+        }
+        guard let string = value as? String,
+              let key,
+              ["path", "file", "file_path", "referenced_image_paths"].contains(key),
+              !string.hasPrefix("http://"), !string.hasPrefix("https://"), !string.isEmpty else { return }
+        files.insert(string)
     }
 
     private func messageScore(_ message: SessionScanReport.Message) -> Int {
@@ -325,6 +706,7 @@ actor SessionScanner {
         state: ScanAccumulator,
         spill: EvidenceSpillStore
     ) throws {
+        state.observedBytes += bytes
         let start = String(decoding: prefix, as: UTF8.self)
         let end = String(decoding: tail, as: UTF8.self)
         let compact = start.replacingOccurrences(of: " ", with: "")
@@ -342,6 +724,19 @@ actor SessionScanner {
             category = "oversized"
         }
         addCategory(category, bytes: bytes, into: &state.categories)
+        if category == "compacted" {
+            state.statistics.compactions += 1
+            appendStory(
+                .init(
+                    id: "compacted_\(recordNumber)",
+                    timestamp: nil,
+                    kind: .compaction,
+                    title: "Context compacted",
+                    detail: "Codex recorded a large context compaction event."
+                ),
+                state: state
+            )
+        }
 
         let half = maxRetainedText / 2
         let fragment = redactor.redact(
@@ -422,6 +817,14 @@ actor SessionScanner {
             return String(describing: output)
         }
         return ""
+    }
+
+    private func rawToolOutputBytes(_ payload: [String: Any]) -> Int64 {
+        guard let output = payload["output"] ?? payload["content"] else { return 0 }
+        if let string = output as? String { return Int64(string.utf8.count) }
+        guard JSONSerialization.isValidJSONObject(output),
+              let data = try? JSONSerialization.data(withJSONObject: output) else { return 0 }
+        return Int64(data.count)
     }
 
     private func card(
@@ -569,6 +972,15 @@ actor SessionScanner {
         var tools = BoundedEvidence<SessionScanReport.ToolCard>(headLimit: 25, tailLimit: 575)
         var latestCompacted: SessionScanReport.Message?
         var redactions = 0
+        var statistics = SessionStatistics()
+        var previousCumulativeUsage: TokenUsage?
+        var currentModel = "Unknown"
+        var currentEffort = "Unknown"
+        var currentServiceTier = "default"
+        var requestSequence = 0
+        var observedBytes: Int64 = 0
+        var lastCompletedTurnBytes: Int64?
+        var toolSignatures: [String: Int] = [:]
 
         convenience init(checkpoint: ScanCheckpoint) {
             self.init()
@@ -578,6 +990,15 @@ actor SessionScanner {
             checkpoint.stateTools.forEach { _ = tools.append($0) }
             latestCompacted = checkpoint.latestCompacted
             redactions = checkpoint.redactions
+            statistics = checkpoint.statistics
+            previousCumulativeUsage = checkpoint.previousCumulativeUsage
+            currentModel = checkpoint.currentModel
+            currentEffort = checkpoint.currentEffort
+            currentServiceTier = checkpoint.currentServiceTier
+            requestSequence = checkpoint.requestSequence
+            observedBytes = checkpoint.sourceSize
+            lastCompletedTurnBytes = checkpoint.lastCompletedTurnBytes
+            toolSignatures = checkpoint.toolSignatures
         }
     }
 
@@ -590,7 +1011,7 @@ actor SessionScanner {
 }
 
 private struct ScanCheckpoint: Codable {
-    static let version = 3
+    static let version = 4
 
     let version: Int
     let sourcePath: String
@@ -610,6 +1031,14 @@ private struct ScanCheckpoint: Codable {
     let evidenceStorePath: String
     let fileDigest: String
     let scanGeneration: String
+    let statistics: SessionStatistics
+    let previousCumulativeUsage: TokenUsage?
+    let currentModel: String
+    let currentEffort: String
+    let currentServiceTier: String
+    let requestSequence: Int
+    let lastCompletedTurnBytes: Int64?
+    let toolSignatures: [String: Int]
     var prefixDigest: String
     var boundaryDigest: String
 
@@ -637,6 +1066,14 @@ private struct ScanCheckpoint: Codable {
         evidenceStorePath = report.evidenceStorePath
         fileDigest = report.fileDigest
         scanGeneration = report.scanGeneration
+        statistics = report.statistics
+        previousCumulativeUsage = state.previousCumulativeUsage
+        currentModel = state.currentModel
+        currentEffort = state.currentEffort
+        currentServiceTier = state.currentServiceTier
+        requestSequence = state.requestSequence
+        lastCompletedTurnBytes = state.lastCompletedTurnBytes
+        toolSignatures = state.toolSignatures
         prefixDigest = ""
         boundaryDigest = ""
     }
@@ -656,7 +1093,8 @@ private struct ScanCheckpoint: Codable {
             tools: retainedTools,
             evidenceStorePath: evidenceStorePath,
             fileDigest: fileDigest,
-            scanGeneration: scanGeneration
+            scanGeneration: scanGeneration,
+            statistics: statistics
         )
     }
 }

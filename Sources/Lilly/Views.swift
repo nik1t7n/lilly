@@ -647,6 +647,12 @@ private struct SessionDetailModal: View {
         }
         .frame(width: 740, height: 750)
         .background(.background)
+        .task(id: inspectorTab) {
+            guard inspectorTab == .statistics,
+                  model.scanProgress == nil,
+                  model.scanReport?.sourcePath != session.rolloutPath else { return }
+            await model.scan(session)
+        }
     }
 
     // MARK: Overview Tab
@@ -979,346 +985,32 @@ private struct SessionDetailModal: View {
     // MARK: Statistics Tab
     @ViewBuilder
     private var statisticsTabContent: some View {
-        let pricing = ModelPricing.forModel(session.model)
-        let totalTokens = session.tokensUsed > 0 ? Double(session.tokensUsed) : Double(session.fileSize ?? 0) / 4.0
-        let inputTokens = totalTokens * 0.82
-        let outputTokens = totalTokens * 0.18
-        let estimatedCost = (inputTokens / 1_000_000.0 * pricing.inputPricePerM) + (outputTokens / 1_000_000.0 * pricing.outputPricePerM)
-
-        let currentSize = Double(session.fileSize ?? 0)
-        let maxLimit = Double(model.actionBytes)
-        let capacityUsage = min(1.0, currentSize / maxLimit)
-        let estimatedTurnsRemaining = max(1, Int((maxLimit - currentSize) / max(100_000, currentSize / max(1, Double(model.scanReport?.messages.count ?? 10)))))
-        let estimatedSavings = String(format: "%.2f", estimatedCost * 0.4)
-
-        VStack(alignment: .leading, spacing: 16) {
-            // Card 1: Token Usage & Cost Estimator
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: "dollarsign.circle.fill")
-                            .font(.headline)
-                            .foregroundStyle(.green)
-                        Text("Estimated API Token Cost")
-                            .font(.headline)
-                    }
-
-                    LillyInfoTooltipButton(text: "Estimated session cost calculated from raw token volumes using official API pricing rates for \(pricing.modelName).")
-
-                    Spacer()
-
-                    Text(String(format: "$%.3f", estimatedCost))
-                        .font(.title2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.green)
-                }
-
-                Divider()
-
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Model")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                        Text(pricing.modelName)
-                            .font(.callout.weight(.bold))
-                    }
-
-                    Spacer()
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Total Tokens")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                        Text(Int64(totalTokens).formatted())
-                            .font(.callout.monospacedDigit().weight(.semibold))
-                    }
-
-                    Spacer()
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Input Rate")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                        Text(String(format: "$%.2f / 1M", pricing.inputPricePerM))
-                            .font(.caption.monospacedDigit())
-                    }
-
-                    Spacer()
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Output Rate")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                        Text(String(format: "$%.2f / 1M", pricing.outputPricePerM))
-                            .font(.caption.monospacedDigit())
-                    }
-                }
-            }
-            .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-            }
-
-            // Card 2: AI Context Capacity & Burnout Forecast
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: "hourglass.circle.fill")
-                            .font(.headline)
-                            .foregroundStyle(capacityUsage > 0.8 ? .red : capacityUsage > 0.5 ? .orange : .blue)
-                        Text("Context Capacity & Burnout Forecast")
-                            .font(.headline)
-                    }
-
-                    LillyInfoTooltipButton(text: "Predicts context window saturation rate and estimates remaining dialog turns before quality degradation occurs.")
-
-                    Spacer()
-
-                    Text("\(Int(capacityUsage * 100))% Capacity")
-                        .font(.callout.weight(.bold).monospacedDigit())
-                        .foregroundStyle(capacityUsage > 0.8 ? .red : capacityUsage > 0.5 ? .orange : .blue)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Color.secondary.opacity(0.15))
-
-                            LinearGradient(
-                                colors: [.blue, .purple, capacityUsage > 0.8 ? .red : .orange],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            .frame(width: geo.size.width * capacityUsage)
-                            .clipShape(Capsule())
-                        }
-                    }
-                    .frame(height: 12)
-
-                    HStack {
-                        Text("0 MB")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        Spacer()
-                        Text("Recommended Handoff (\(model.actionBytes.lillyFileSize))")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                HStack(spacing: 12) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .foregroundStyle(.orange)
-                        Text("Est. **~\(estimatedTurnsRemaining) turns** remaining")
-                            .font(.caption)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.orange.opacity(0.1), in: Capsule())
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .foregroundStyle(.green)
-                        Text("Handoff saves **~$\(estimatedSavings)** on prompt repeats")
-                            .font(.caption)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.green.opacity(0.1), in: Capsule())
-                }
-            }
-            .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-            }
-
-            // Card 3: Session DNA & Engineering Profile
-            if let report = model.scanReport, report.sourcePath == session.rolloutPath {
-                let toolCount = report.tools.count
-                let msgCount = max(1, report.messages.count)
-                let archetype: (title: String, icon: String, color: Color) = if toolCount > msgCount * 2 {
-                    ("Heavy Code Implementation", "hammer.fill", .blue)
-                } else if toolCount > msgCount {
-                    ("Iterative Debug & Test", "ladybug.fill", .purple)
-                } else {
-                    ("Architectural Discussion", "text.quote", .teal)
-                }
-
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Image(systemName: "dna")
-                                .font(.headline)
-                                .foregroundStyle(archetype.color)
-                            Text("Session DNA & Engineering Profile")
-                                .font(.headline)
-                        }
-
-                        LillyInfoTooltipButton(text: "Analyzes interaction patterns between user prompts, file edits, and system command executions.")
-
-                        Spacer()
-
-                        HStack(spacing: 5) {
-                            Image(systemName: archetype.icon)
-                            Text(archetype.title)
-                        }
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(archetype.color.opacity(0.12), in: Capsule())
-                        .foregroundStyle(archetype.color)
-                    }
-
-                    HStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Tool Ratio")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
-                            Text(String(format: "%.1f / turn", Double(toolCount) / Double(msgCount)))
-                                .font(.callout.monospacedDigit().weight(.semibold))
-                        }
-
-                        Spacer()
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Dialog Turns")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
-                            Text("\(msgCount)")
-                                .font(.callout.monospacedDigit().weight(.semibold))
-                        }
-
-                        Spacer()
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Protected Secrets")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
-                            Text("🛡️ \(report.redactions)")
-                                .font(.callout.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(.green)
-                        }
-
-                        Spacer()
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Total Events")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
-                            Text("\(report.totalRecords)")
-                                .font(.callout.monospacedDigit().weight(.semibold))
-                        }
-                    }
-                }
-                .padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-                }
-
-                // Card 4: Top Affected Files Heatmap
-                let fileCounts = report.tools.flatMap { $0.affectedFiles }
-                    .reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
-                    .sorted { $0.value > $1.value }
-                    .prefix(4)
-
-                if !fileCounts.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            HStack(spacing: 6) {
-                                Image(systemName: "flame.fill")
-                                    .font(.headline)
-                                    .foregroundStyle(.red)
-                                Text("Hotspot Project Files")
-                                    .font(.headline)
-                            }
-
-                            LillyInfoTooltipButton(text: "Files in your repository that underwent the most frequent reads, writes, and inspections during this session.")
-
-                            Spacer()
-                        }
-
-                        let maxEdits = max(1, fileCounts.first?.value ?? 1)
-                        VStack(spacing: 8) {
-                            ForEach(Array(fileCounts), id: \.key) { file, count in
-                                HStack {
-                                    Text(URL(fileURLWithPath: file).lastPathComponent)
-                                        .font(.caption.monospaced().weight(.semibold))
-                                        .lineLimit(1)
-                                        .frame(width: 140, alignment: .leading)
-
-                                    GeometryReader { geo in
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(Color.accentColor.opacity(0.8))
-                                            .frame(width: geo.size.width * (Double(count) / Double(maxEdits)))
-                                    }
-                                    .frame(height: 8)
-
-                                    Text("\(count) ops")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 45, alignment: .trailing)
-                                }
-                            }
-                        }
-                    }
-                    .padding(16)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-                    }
-                }
-            }
-
-            // Card 5: Smart Session Insights
+        if let report = model.scanReport, report.sourcePath == session.rolloutPath {
+            SessionStatisticsView(session: session, report: report, actionThreshold: model.actionBytes)
+        } else if let progress = model.scanProgress {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "lightbulb.fill")
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Indexing session statistics")
                         .font(.headline)
-                        .foregroundStyle(.yellow)
-                    Text("Smart Session Insights")
-                        .font(.headline)
+                    Spacer()
+                    Text(progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 8) {
-                        Text("💡")
-                        Text("Performing a **Handoff** resets telemetry bloat while keeping your verified code state completely intact.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    HStack(alignment: .top, spacing: 8) {
-                        Text("🔒")
-                        Text("All secrets, tokens, and passwords in telemetry streams are automatically redacted before LLM synthesis.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if capacityUsage > 0.7 {
-                        HStack(alignment: .top, spacing: 8) {
-                            Text("⚡")
-                            Text("Session file size has crossed **\(Int(capacityUsage * 100))%** of recommended limit. Creating a new session will improve response latency.")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.orange)
-                        }
-                    }
-                }
+                ProgressView(value: progress)
+                Text("Streaming JSONL · \(model.scanRecords.formatted()) records")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(.separator.opacity(0.4), lineWidth: 0.5)
-            }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        } else {
+            ContentUnavailableView(
+                "Statistics Not Indexed",
+                systemImage: "chart.xyaxis.line",
+                description: Text("Open this tab to stream and cache the real rollout statistics.")
+            )
         }
     }
 
@@ -1987,4 +1679,3 @@ private struct LillyInfoTooltipButton: View {
             }
     }
 }
-

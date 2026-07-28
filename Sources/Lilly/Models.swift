@@ -25,46 +25,6 @@ enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public struct ModelPricing: Sendable {
-    public let modelName: String
-    public let inputPricePerM: Double
-    public let cachedInputPricePerM: Double
-    public let outputPricePerM: Double
-
-    public static func forModel(_ rawModel: String?) -> ModelPricing {
-        let model = rawModel?.lowercased() ?? ""
-        if model.contains("5.6-sol") {
-            return ModelPricing(modelName: "GPT-5.6 Sol", inputPricePerM: 5.00, cachedInputPricePerM: 0.50, outputPricePerM: 30.00)
-        } else if model.contains("5.6-terra") {
-            return ModelPricing(modelName: "GPT-5.6 Terra", inputPricePerM: 2.50, cachedInputPricePerM: 0.25, outputPricePerM: 15.00)
-        } else if model.contains("5.6-luna") {
-            return ModelPricing(modelName: "GPT-5.6 Luna", inputPricePerM: 1.00, cachedInputPricePerM: 0.10, outputPricePerM: 6.00)
-        } else if model.contains("5.5-pro") {
-            return ModelPricing(modelName: "GPT-5.5 Pro", inputPricePerM: 30.00, cachedInputPricePerM: 3.00, outputPricePerM: 180.00)
-        } else if model.contains("5.5") {
-            return ModelPricing(modelName: "GPT-5.5", inputPricePerM: 5.00, cachedInputPricePerM: 0.50, outputPricePerM: 30.00)
-        } else if model.contains("5.4-pro") {
-            return ModelPricing(modelName: "GPT-5.4 Pro", inputPricePerM: 30.00, cachedInputPricePerM: 3.00, outputPricePerM: 180.00)
-        } else if model.contains("5.4-mini") {
-            return ModelPricing(modelName: "GPT-5.4 Mini", inputPricePerM: 0.75, cachedInputPricePerM: 0.075, outputPricePerM: 4.50)
-        } else if model.contains("5.4-nano") {
-            return ModelPricing(modelName: "GPT-5.4 Nano", inputPricePerM: 0.20, cachedInputPricePerM: 0.02, outputPricePerM: 1.25)
-        } else if model.contains("5.4") {
-            return ModelPricing(modelName: "GPT-5.4", inputPricePerM: 2.50, cachedInputPricePerM: 0.25, outputPricePerM: 15.00)
-        } else if model.contains("4o-mini") {
-            return ModelPricing(modelName: "GPT-4o Mini", inputPricePerM: 0.15, cachedInputPricePerM: 0.075, outputPricePerM: 0.60)
-        } else if model.contains("o3-mini") {
-            return ModelPricing(modelName: "o3-mini", inputPricePerM: 1.10, cachedInputPricePerM: 0.55, outputPricePerM: 4.40)
-        } else if model.contains("4o") {
-            return ModelPricing(modelName: "GPT-4o", inputPricePerM: 2.50, cachedInputPricePerM: 1.25, outputPricePerM: 10.00)
-        } else if model.contains("claude") {
-            return ModelPricing(modelName: "Claude 3.5 Sonnet", inputPricePerM: 3.00, cachedInputPricePerM: 0.30, outputPricePerM: 15.00)
-        } else {
-            return ModelPricing(modelName: rawModel?.isEmpty == false ? rawModel! : "GPT-5.4 / Standard", inputPricePerM: 2.50, cachedInputPricePerM: 0.25, outputPricePerM: 15.00)
-        }
-    }
-}
-
 public enum HandoffLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
     case english = "en"
     case russian = "ru"

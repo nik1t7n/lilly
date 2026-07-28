@@ -46,12 +46,16 @@ final class JSONValueTests: XCTestCase {
         XCTAssertEqual(cached.fileDigest, report.fileDigest)
         XCTAssertEqual(cached.totalRecords, report.totalRecords)
         XCTAssertEqual(cached.categories, report.categories)
+        XCTAssertEqual(cached.statistics, report.statistics)
+        XCTAssertLessThanOrEqual(report.statistics.requestPoints.count, 2_048)
     }
 
     func testEvidenceReducerBoundsLargeRealSession() async throws {
         let repository = SessionRepository()
         let sessions = try await repository.load(codexHome: "/Users/nik1t7n/.codex")
-        let session = try XCTUnwrap(sessions.first { $0.title == "GSO" && ($0.fileSize ?? 0) > 100_000_000 })
+        let session = try XCTUnwrap(
+            sessions.filter { ($0.fileSize ?? 0) > 100_000_000 }.max { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }
+        )
         let report = try await SessionScanner().scan(path: session.rolloutPath)
         let evidence = EvidenceReducer().reduce(report)
         let characters = evidence.reduce(0) { $0 + $1.text.count }
@@ -96,5 +100,7 @@ final class JSONValueTests: XCTestCase {
         XCTAssertEqual(incremental.categories, full.categories)
         XCTAssertEqual(Set(incremental.messages.map(\.id)), Set(full.messages.map(\.id)))
         XCTAssertEqual(Set(incremental.tools.map(\.id)), Set(full.tools.map(\.id)))
+        XCTAssertEqual(incremental.statistics, full.statistics)
+        XCTAssertLessThanOrEqual(incremental.statistics.requestPoints.count, 2_048)
     }
 }
