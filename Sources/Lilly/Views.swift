@@ -35,81 +35,60 @@ private struct SidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             List(selection: $model.scope) {
-                Section {
-                    SidebarRow(
-                        title: "Active",
-                        icon: SessionScope.active.symbol,
-                        count: activeCount,
-                        badgeColor: .blue,
-                        tag: SessionScope.active
-                    )
-                    SidebarRow(
-                        title: "Attention",
-                        icon: SessionScope.attention.symbol,
-                        count: model.attentionSessions.count,
-                        badgeColor: model.attentionSessions.isEmpty ? .secondary : .orange,
-                        tag: SessionScope.attention
-                    )
-                    SidebarRow(
-                        title: "Archive",
-                        icon: SessionScope.archive.symbol,
-                        count: archiveCount,
-                        badgeColor: .secondary,
-                        tag: SessionScope.archive
-                    )
-                } header: {
-                    Text("Sessions")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.tertiary)
+                Section("Sessions") {
+                    HStack {
+                        Label("Active", systemImage: SessionScope.active.symbol)
+                        Spacer()
+                        Text("\(activeCount)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.blue)
+                    }
+                    .tag(SessionScope.active)
+
+                    HStack {
+                        Label("Attention", systemImage: SessionScope.attention.symbol)
+                        Spacer()
+                        if model.attentionSessions.count > 0 {
+                            Text("\(model.attentionSessions.count)")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Color.orange.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .tag(SessionScope.attention)
+
+                    HStack {
+                        Label("Archive", systemImage: SessionScope.archive.symbol)
+                        Spacer()
+                        Text("\(archiveCount)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .tag(SessionScope.archive)
+                }
+
+                Section("Codex") {
+                    Label(model.connectionState.label, systemImage: model.connectionState == .connected ? "checkmark.circle.fill" : "bolt.slash.fill")
+                        .foregroundStyle(model.connectionState == .connected ? .green : .orange)
+                    Text(model.account.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
             .listStyle(.sidebar)
 
-            Spacer(minLength: 8)
             Divider()
 
-            // Server status & settings footer
-            VStack(spacing: 10) {
-                HStack(spacing: 9) {
-                    Circle()
-                        .fill(model.connectionState == .connected ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
-                        .shadow(color: (model.connectionState == .connected ? Color.green : Color.orange).opacity(0.4), radius: 3)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.connectionState.label)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                        Text(model.account.detail)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        openSettings()
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(6)
-                            .background(.quaternary.opacity(0.5), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Settings (⌘,)")
-                    .accessibilityLabel("Settings")
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(.separator.opacity(0.3), lineWidth: 0.5)
-                }
+            Button { openSettings() } label: {
+                Label("Settings", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(10)
+            .buttonStyle(.plain)
+            .padding(12)
+            .accessibilityLabel("Settings")
         }
     }
 
@@ -220,10 +199,11 @@ private struct SessionDashboard: View {
                 // Sort Dropdown Filter
                 Picker("Sort", selection: $model.sessionSort) {
                     ForEach(SessionSort.allCases) { sort in
-                        Text("Sort: \(sort.title)").tag(sort)
+                        Text(sort.title).tag(sort)
                     }
                 }
-                .frame(width: 130)
+                .labelsHidden()
+                .frame(width: 105)
                 .accessibilityLabel("Sort sessions")
             }
 
