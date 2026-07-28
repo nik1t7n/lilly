@@ -18,7 +18,7 @@ for path in $(git ls-files); do
     fi
 done
 
-if git grep -nE '/Users/[^/]+/' -- ':!Scripts/check-repository.sh' ':!docs/superpowers/specs/*' ':!PLAN.md' ':!PUBLIC_RELEASE_PLAN.md'; then
+if git grep -nE '/Users/[^/]+/' -- ':!Scripts/check-repository.sh'; then
     echo "Tracked source contains a private absolute home path" >&2
     exit 1
 fi
