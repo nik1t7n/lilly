@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a reproducible problem in Lilly
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not attach Codex session files, access tokens, client data, or unredacted logs.
+  - type: input
+    id: version
+    attributes:
+      label: Lilly version
+      placeholder: 0.1.0 (build 123)
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+      placeholder: macOS 26.5, MacBook Pro M3
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a minimal description and redact private session content.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed session contents, credentials, client data, and private local paths.
+          required: true

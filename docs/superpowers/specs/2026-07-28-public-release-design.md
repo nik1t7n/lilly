@@ -46,7 +46,7 @@ Public distribution uses:
 - GitHub Releases for immutable versioned assets;
 - a notarized DMG as the primary download;
 - a notarized ZIP as the Sparkle update enclosure;
-- GitHub Pages for the stable Sparkle appcast URL;
+- the stable `releases/latest/download/appcast.xml` URL for the Sparkle feed;
 - Sparkle 2.9.2 for in-app updates.
 
 The Mac App Store is excluded from the first release. Lilly requires read access to Codex session files and State DB, access to local repositories, and the ability to launch `codex app-server`. App Sandbox would either break the product or require a much larger architecture change with user-selected security-scoped directories and an external helper.
@@ -117,7 +117,7 @@ The release workflow is manual or tag-gated, runs only from protected `main`, an
 10. produces SHA-256 checksums and build provenance;
 11. uploads all assets to a draft GitHub Release;
 12. publishes the release only after all assets and release notes are present;
-13. publishes the updated appcast to GitHub Pages.
+13. attaches the appcast to the same draft GitHub Release; publishing the release advances the stable feed atomically.
 
 The first notarized release is executed locally before GitHub receives Apple or Sparkle signing secrets. This proves the scripts and credentials on the owner’s Mac and avoids debugging privileged CI with unverified steps.
 
@@ -232,4 +232,3 @@ Changing the GitHub repository from private to public and publishing a release a
 - [GitHub: Artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 - [GitHub: Actions security settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
 - [OpenAI Codex App Server manual](https://learn.chatgpt.com/docs/app-server.md)
-

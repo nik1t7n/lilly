@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to Lilly are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Sparkle 2 signed update support with automatic daily checks and a manual update command.
+- Developer ID, notarization, DMG, ZIP, appcast, checksum, and provenance release pipeline.
+- Public privacy, security, architecture, contribution, and release documentation.
+- Scan-path validation for session files inside the active Codex home.
+
+### Changed
+
+- Codex App Server initialization now reports the real bundle version and uses stable capabilities only.
+
+## [0.1.0] - 2026-07-28
+
+### Added
+
+- Native macOS dashboard for local Codex sessions.
+- Configurable size thresholds, search, filtering, sorting, and pagination.
+- Streaming, resumable, bounded-memory JSONL analysis with deterministic cleanup and secret redaction.
+- Incremental semantic handoff generation, verification, caching, and creation of a clean Codex continuation.
+- Persistent background workflows with compact activity cards.
+- Session statistics for growth, token use, model mix, tools, latency, compactions, and API-equivalent cost.
+- Browser and device-code authentication delegated to the Codex App Server.
+- Light, dark, and system themes, menu-bar status, notifications, and launch-at-login support.
+
+[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/nik1t7n/lilly/releases/tag/v0.1.0
