@@ -33,61 +33,34 @@ private struct SessionDashboard: View {
         let visibleSessions = model.visibleSessions
 
         VStack(spacing: 14) {
-            // Header Bar: Codex Connection Status + Scope Selector + Settings Button
+            // Header Bar: Single-line Codex Status + Segmented Scope Switcher + Settings
             HStack(spacing: 12) {
-                // Connection Status pill
-                HStack(spacing: 7) {
+                // Connection Status (Single line)
+                HStack(spacing: 6) {
                     Circle()
                         .fill(model.connectionState == .connected ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
+                        .frame(width: 7, height: 7)
                         .shadow(color: (model.connectionState == .connected ? Color.green : Color.orange).opacity(0.4), radius: 3)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.connectionState == .connected ? "Codex connected" : model.connectionState.label)
-                            .font(.caption.weight(.semibold))
-                        Text(model.account.detail)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Text(model.connectionState == .connected ? "Codex connected" : model.connectionState.label)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(.quaternary.opacity(0.4), in: Capsule())
 
                 Spacer()
 
-                // Scope Segmented Switcher (Active / Attention / Archive)
-                HStack(spacing: 4) {
-                    ScopePillButton(
-                        title: "Active",
-                        count: activeCount,
-                        badgeColor: .blue,
-                        isSelected: model.scope == .active
-                    ) {
-                        model.scope = .active
-                    }
-
-                    ScopePillButton(
-                        title: "Attention",
-                        count: model.attentionSessions.count,
-                        badgeColor: model.attentionSessions.isEmpty ? .secondary : .orange,
-                        isSelected: model.scope == .attention
-                    ) {
-                        model.scope = .attention
-                    }
-
-                    ScopePillButton(
-                        title: "Archive",
-                        count: archiveCount,
-                        badgeColor: .secondary,
-                        isSelected: model.scope == .archive
-                    ) {
-                        model.scope = .archive
-                    }
+                // Scope Segmented Control (Active / Attention / Archive)
+                Picker("Scope", selection: $model.scope) {
+                    Text("Active (\(activeCount))").tag(SessionScope.active)
+                    Text("Attention (\(model.attentionSessions.count))").tag(SessionScope.attention)
+                    Text("Archive (\(archiveCount))").tag(SessionScope.archive)
                 }
-                .padding(3)
-                .background(.quaternary.opacity(0.5), in: Capsule())
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 310)
 
                 Spacer()
 
@@ -95,15 +68,11 @@ private struct SessionDashboard: View {
                 Button {
                     openSettings()
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "gearshape")
-                            .font(.callout)
-                        Text("Settings")
-                            .font(.caption.weight(.medium))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Image(systemName: "gearshape")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                        .background(.quaternary.opacity(0.5), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Settings (⌘,)")
@@ -267,39 +236,6 @@ private struct SessionDashboard: View {
     }
 }
 
-// MARK: - Scope Pill Button
-
-private struct ScopePillButton: View {
-    let title: String
-    let count: Int
-    let badgeColor: Color
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.caption.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.caption2.weight(.bold).monospacedDigit())
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(isSelected ? badgeColor : badgeColor.opacity(0.2), in: Capsule())
-                        .foregroundStyle(isSelected ? Color.white : badgeColor)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(isSelected ? Color.white.opacity(0.85) : Color.clear, in: Capsule())
-            .shadow(color: isSelected ? Color.black.opacity(0.1) : Color.clear, radius: 2, y: 1)
-        }
-        .buttonStyle(.plain)
-    }
-}
 
 // MARK: - Hero Attention Banner
 
