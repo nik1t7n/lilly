@@ -9,7 +9,7 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView()
                 .navigationTitle("Lilly")
-                .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 270)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
         } content: {
             SessionDashboard()
                 .navigationTitle("Codex Sessions")
@@ -44,7 +44,7 @@ private struct SidebarView: View {
                         tag: SessionScope.active
                     )
                     SidebarRow(
-                        title: "Attention Required",
+                        title: "Attention",
                         icon: SessionScope.attention.symbol,
                         count: model.attentionSessions.count,
                         badgeColor: model.attentionSessions.isEmpty ? .secondary : .orange,
@@ -214,17 +214,16 @@ private struct SessionDashboard: View {
                         Text(proj).tag(proj)
                     }
                 }
-                .frame(width: 170)
+                .frame(maxWidth: 160)
                 .accessibilityLabel("Project filter")
 
-                // Sort Segmented Control
+                // Sort Dropdown Filter
                 Picker("Sort", selection: $model.sessionSort) {
                     ForEach(SessionSort.allCases) { sort in
-                        Text(sort.title).tag(sort)
+                        Text("Sort: \(sort.title)").tag(sort)
                     }
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 200)
+                .frame(width: 130)
                 .accessibilityLabel("Sort sessions")
             }
 
