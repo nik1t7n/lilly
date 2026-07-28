@@ -12,6 +12,8 @@ Only maintainers with the release environment may publish Lilly. Never commit si
 
 ## Required GitHub environment secrets
 
+Set the repository variable `APPLE_RELEASE_ENABLED=true` only after every secret below is configured. Until then, signed source tags remain the public distribution channel and the Apple binary release job is skipped.
+
 The protected `release` environment requires maintainer approval and contains:
 
 - `APPLE_CERTIFICATE_P12`: base64-encoded Developer ID Application certificate and private key;

@@ -4,6 +4,12 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-07-28
+
+### Fixed
+
+- Source-only tags no longer start the Apple binary release job before Developer ID signing and notarization credentials are enabled.
+
 ## [0.1.3] - 2026-07-28
 
 ### Fixed
@@ -44,7 +50,8 @@ All notable changes to Lilly are documented here. The format follows [Keep a Cha
 - Browser and device-code authentication delegated to the Codex App Server.
 - Light, dark, and system themes, menu-bar status, notifications, and launch-at-login support.
 
-[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/nik1t7n/lilly/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/nik1t7n/lilly/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/nik1t7n/lilly/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/nik1t7n/lilly/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/nik1t7n/lilly/compare/v0.1.0...v0.1.1

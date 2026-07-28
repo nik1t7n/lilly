@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   release:
+    if: vars.APPLE_RELEASE_ENABLED == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     environment: release
