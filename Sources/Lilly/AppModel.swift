@@ -42,7 +42,7 @@ final class AppModel: ObservableObject {
     @Published var currentTask = ""
     @Published var rolloverPhase: RolloverPhase = .idle
     @Published var rolloverReceipt: RolloverReceipt?
-    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var launchAtLogin = false
     @Published var codexHomePath = "Detecting…"
     @Published var diagnosticResult = ""
     @Published var completedTransfers = 0
@@ -100,6 +100,13 @@ final class AppModel: ObservableObject {
         analysisModel = UserDefaults.standard.string(forKey: "analysisModel") ?? ""
         analysisReasoningEffort = UserDefaults.standard.string(forKey: "analysisReasoningEffort") ?? ""
         pageSize = UserDefaults.standard.object(forKey: "pageSize") as? Int ?? 50
+
+        Task.detached(priority: .utility) {
+            let isEnabled = SMAppService.mainApp.status == .enabled
+            await MainActor.run { [weak self] in
+                self?.launchAtLogin = isEnabled
+            }
+        }
     }
 
     var warningBytes: Int64 { Int64(warningMegabytes * 1_000_000) }
@@ -272,16 +279,22 @@ final class AppModel: ObservableObject {
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
+        Task.detached(priority: .userInitiated) {
+            do {
+                if enabled {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try await SMAppService.mainApp.unregister()
+                }
+                let status = SMAppService.mainApp.status == .enabled
+                await MainActor.run { [weak self] in
+                    self?.launchAtLogin = status
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.errorMessage = "Could not update launch at login: \(error.localizedDescription)"
+                }
             }
-            launchAtLogin = enabled
-        } catch {
-            launchAtLogin = SMAppService.mainApp.status == .enabled
-            errorMessage = "Could not update launch at login: \(error.localizedDescription)"
         }
     }
 

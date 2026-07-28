@@ -1424,10 +1424,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onChange(of: model.warningMegabytes) { model.validateThresholds() }
-        .onChange(of: model.actionMegabytes) { model.validateThresholds() }
-        .padding()
-        .frame(width: 560, height: 650)
+        .onChange(of: model.warningMegabytes) { _, _ in model.validateThresholds() }
+        .onChange(of: model.actionMegabytes) { _, _ in model.validateThresholds() }
+        .padding(12)
+        .frame(width: 540, height: 620)
     }
 
     private func chooseCodexHome() {
