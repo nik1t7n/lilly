@@ -163,10 +163,6 @@ private struct SessionDashboard: View {
 
             // Pagination Controls
             HStack(spacing: 12) {
-                Text(model.pageRange)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-
                 Spacer()
 
                 HStack(spacing: 8) {
@@ -1533,10 +1529,6 @@ struct SettingsView: View {
             }
 
             Section("System") {
-                Picker("Sessions per page", selection: $model.pageSize) {
-                    ForEach([25, 50, 100, 200], id: \.self) { Text($0.formatted()).tag($0) }
-                }
-
                 Toggle("Notifications", isOn: $model.notificationsEnabled)
                 Toggle("Pause automatic monitoring", isOn: Binding(
                     get: { model.monitoringPaused },

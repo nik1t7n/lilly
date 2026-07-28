@@ -23,12 +23,6 @@ final class AppModel: ObservableObject {
     @Published var projectFilter = "" { didSet { currentPage = 0 } }
     @Published var sessionSort: SessionSort = .priority { didSet { currentPage = 0 } }
     @Published var currentPage = 0
-    @Published var pageSize: Int {
-        didSet {
-            currentPage = 0
-            UserDefaults.standard.set(pageSize, forKey: "pageSize")
-        }
-    }
     @Published var histories: [String: [SizeSnapshot]] = [:]
     @Published var scanReport: SessionScanReport?
     @Published var scanProgress: Double?
@@ -87,6 +81,7 @@ final class AppModel: ObservableObject {
     private var monitor: SessionFileMonitor?
     private var refreshTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private let pageSize = 10
 
     init() {
         let savedLang = UserDefaults.standard.string(forKey: "handoffLanguage").flatMap(HandoffLanguage.init(rawValue:)) ?? .english
@@ -99,8 +94,6 @@ final class AppModel: ObservableObject {
         handoffTokenLimit = UserDefaults.standard.object(forKey: "handoffTokenLimit") as? Int ?? 20_000
         analysisModel = UserDefaults.standard.string(forKey: "analysisModel") ?? ""
         analysisReasoningEffort = UserDefaults.standard.string(forKey: "analysisReasoningEffort") ?? ""
-        pageSize = UserDefaults.standard.object(forKey: "pageSize") as? Int ?? 50
-
         Task.detached(priority: .utility) {
             let isEnabled = SMAppService.mainApp.status == .enabled
             await MainActor.run { [weak self] in
@@ -150,12 +143,6 @@ final class AppModel: ObservableObject {
     }
 
     var pageCount: Int { max(1, Int(ceil(Double(filteredSessions.count) / Double(pageSize)))) }
-    var pageRange: String {
-        guard !filteredSessions.isEmpty else { return "0 sessions" }
-        let first = currentPage * pageSize + 1
-        let last = min(first + pageSize - 1, filteredSessions.count)
-        return "\(first)–\(last) of \(filteredSessions.count.formatted())"
-    }
     var projects: [String] { Array(Set(sessions.map(\.projectName))).sorted() }
 
     func previousPage() { currentPage = max(0, currentPage - 1) }
