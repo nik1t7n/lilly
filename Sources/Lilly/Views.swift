@@ -521,6 +521,7 @@ private struct EmptySessionInspectorView: View {
 
 private struct SessionDetailModal: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var model: AppModel
     let session: CodexSession
 
@@ -591,7 +592,7 @@ private struct SessionDetailModal: View {
 
                 // Tab Switcher with Standalone Statistics Button on the right
                 HStack {
-                    Picker("Inspector Tab", selection: $inspectorTab) {
+                    Picker("Inspector Tab", selection: inspectorTabSelection) {
                         Text(InspectorTab.overview.rawValue).tag(InspectorTab.overview)
                         Text(InspectorTab.analysis.rawValue).tag(InspectorTab.analysis)
                         Text(InspectorTab.handoff.rawValue).tag(InspectorTab.handoff)
@@ -602,9 +603,7 @@ private struct SessionDetailModal: View {
                     Spacer()
 
                     Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                            inspectorTab = .statistics
-                        }
+                        selectInspectorTab(.statistics)
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "chart.bar.xaxis")
@@ -652,6 +651,23 @@ private struct SessionDetailModal: View {
                   model.scanProgress == nil,
                   model.scanReport?.sourcePath != session.rolloutPath else { return }
             await model.scan(session)
+        }
+    }
+
+    private var inspectorTabSelection: Binding<InspectorTab> {
+        Binding(
+            get: { inspectorTab },
+            set: { tab in selectInspectorTab(tab) }
+        )
+    }
+
+    private func selectInspectorTab(_ tab: InspectorTab) {
+        guard !reduceMotion else {
+            inspectorTab = tab
+            return
+        }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+            inspectorTab = tab
         }
     }
 
