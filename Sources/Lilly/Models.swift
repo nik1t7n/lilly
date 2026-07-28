@@ -41,7 +41,7 @@ public enum HandoffLanguage: String, CaseIterable, Identifiable, Codable, Sendab
 
     public var displayName: String {
         switch self {
-        case .english: "English (Default)"
+        case .english: "English"
         case .russian: "Русский (Russian)"
         case .chinese: "中文 (Chinese)"
         case .spanish: "Español (Spanish)"

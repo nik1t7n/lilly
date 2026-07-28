@@ -1338,7 +1338,7 @@ struct SettingsView: View {
                         Text(language.displayName).tag(language)
                     }
                 }
-                Text("Language for LLM handoff summaries and next task instructions (default: English).")
+                Text("Language for LLM handoff summaries and next task instructions.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
