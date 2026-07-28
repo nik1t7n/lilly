@@ -3,136 +3,22 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         NavigationSplitView {
-            SidebarView()
-                .navigationTitle("Lilly")
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
-        } content: {
             SessionDashboard()
                 .navigationTitle("Codex Sessions")
-                .navigationSplitViewColumnWidth(min: 540, ideal: 620, max: 800)
+                .navigationSplitViewColumnWidth(min: 580, ideal: 680, max: 860)
         } detail: {
             if let session = model.selectedSession {
                 SessionDetail(session: session)
-                    .navigationSplitViewColumnWidth(min: 360, ideal: 440, max: 600)
+                    .navigationSplitViewColumnWidth(min: 380, ideal: 460, max: 620)
             } else {
                 EmptySessionInspectorView()
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 1100, minHeight: 680)
-    }
-}
-
-// MARK: - Sidebar
-
-private struct SidebarView: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.openSettings) private var openSettings
-
-    var body: some View {
-        VStack(spacing: 0) {
-            List(selection: $model.scope) {
-                Section("Sessions") {
-                    HStack {
-                        Label("Active", systemImage: SessionScope.active.symbol)
-                        Spacer()
-                        Text("\(activeCount)")
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.blue)
-                    }
-                    .tag(SessionScope.active)
-
-                    HStack {
-                        Label("Attention", systemImage: SessionScope.attention.symbol)
-                        Spacer()
-                        if model.attentionSessions.count > 0 {
-                            Text("\(model.attentionSessions.count)")
-                                .font(.caption2.weight(.bold).monospacedDigit())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Color.orange.opacity(0.18), in: Capsule())
-                                .foregroundStyle(.orange)
-                        }
-                    }
-                    .tag(SessionScope.attention)
-
-                    HStack {
-                        Label("Archive", systemImage: SessionScope.archive.symbol)
-                        Spacer()
-                        Text("\(archiveCount)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    .tag(SessionScope.archive)
-                }
-
-                Section("Codex") {
-                    Label(model.connectionState.label, systemImage: model.connectionState == .connected ? "checkmark.circle.fill" : "bolt.slash.fill")
-                        .foregroundStyle(model.connectionState == .connected ? .green : .orange)
-                    Text(model.account.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .listStyle(.sidebar)
-
-            Divider()
-
-            Button { openSettings() } label: {
-                Label("Settings", systemImage: "gearshape")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-            .padding(12)
-            .accessibilityLabel("Settings")
-        }
-    }
-
-    private var activeCount: Int {
-        model.sessions.lazy.filter { !$0.archived }.count
-    }
-
-    private var archiveCount: Int {
-        model.sessions.lazy.filter { $0.archived }.count
-    }
-}
-
-private struct SidebarRow: View {
-    let title: String
-    let icon: String
-    let count: Int
-    let badgeColor: Color
-    let tag: SessionScope
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(badgeColor)
-                .frame(width: 18)
-
-            Text(title)
-                .font(.callout.weight(.medium))
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-
-            if count > 0 {
-                Text("\(count)")
-                    .font(.caption2.weight(.bold).monospacedDigit())
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(badgeColor.opacity(0.15), in: Capsule())
-                    .foregroundStyle(badgeColor)
-            }
-        }
-        .tag(tag)
-        .padding(.vertical, 2)
+        .frame(minWidth: 1040, minHeight: 680)
     }
 }
 
@@ -140,12 +26,90 @@ private struct SidebarRow: View {
 
 private struct SessionDashboard: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let visibleSessions = model.visibleSessions
 
         VStack(spacing: 14) {
+            // Header Bar: Codex Connection Status + Scope Selector + Settings Button
+            HStack(spacing: 12) {
+                // Connection Status pill
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(model.connectionState == .connected ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: (model.connectionState == .connected ? Color.green : Color.orange).opacity(0.4), radius: 3)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.connectionState == .connected ? "Codex connected" : model.connectionState.label)
+                            .font(.caption.weight(.semibold))
+                        Text(model.account.detail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                Spacer()
+
+                // Scope Segmented Switcher (Active / Attention / Archive)
+                HStack(spacing: 4) {
+                    ScopePillButton(
+                        title: "Active",
+                        count: activeCount,
+                        badgeColor: .blue,
+                        isSelected: model.scope == .active
+                    ) {
+                        model.scope = .active
+                    }
+
+                    ScopePillButton(
+                        title: "Attention",
+                        count: model.attentionSessions.count,
+                        badgeColor: model.attentionSessions.isEmpty ? .secondary : .orange,
+                        isSelected: model.scope == .attention
+                    ) {
+                        model.scope = .attention
+                    }
+
+                    ScopePillButton(
+                        title: "Archive",
+                        count: archiveCount,
+                        badgeColor: .secondary,
+                        isSelected: model.scope == .archive
+                    ) {
+                        model.scope = .archive
+                    }
+                }
+                .padding(3)
+                .background(.quaternary.opacity(0.5), in: Capsule())
+
+                Spacer()
+
+                // Settings Button (⌘,)
+                Button {
+                    openSettings()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "gearshape")
+                            .font(.callout)
+                        Text("Settings")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Settings (⌘,)")
+                .accessibilityLabel("Settings")
+            }
+
             // Attention Hero Banner if critical sessions exist
             if let criticalSession = model.attentionSessions.max(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }),
                model.scope != .archive {
@@ -160,7 +124,7 @@ private struct SessionDashboard: View {
                 ErrorBanner(message: error) { model.errorMessage = nil }
             }
 
-            // Controls Bar: Search, Project Selector, Sort
+            // Controls Bar: Search + Project Selector + Sort
             HStack(spacing: 10) {
                 // Search field
                 HStack(spacing: 7) {
@@ -292,6 +256,48 @@ private struct SessionDashboard: View {
             .padding(.horizontal, 4)
         }
         .padding(18)
+    }
+
+    private var activeCount: Int {
+        model.sessions.lazy.filter { !$0.archived }.count
+    }
+
+    private var archiveCount: Int {
+        model.sessions.lazy.filter { $0.archived }.count
+    }
+}
+
+// MARK: - Scope Pill Button
+
+private struct ScopePillButton: View {
+    let title: String
+    let count: Int
+    let badgeColor: Color
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(isSelected ? badgeColor : badgeColor.opacity(0.2), in: Capsule())
+                        .foregroundStyle(isSelected ? Color.white : badgeColor)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(isSelected ? Color.white.opacity(0.85) : Color.clear, in: Capsule())
+            .shadow(color: isSelected ? Color.black.opacity(0.1) : Color.clear, radius: 2, y: 1)
+        }
+        .buttonStyle(.plain)
     }
 }
 
