@@ -708,13 +708,43 @@ private struct SessionDetailModal: View {
         }
 
         // Prepare Handoff Action CTA
-        InteractiveActionButton(
-            title: "Scan & Analyze Session Context",
-            icon: "sparkles",
-            tintColor: .accentColor,
-            isDisabled: severity < .warning || model.scanProgress != nil
-        ) {
-            Task { await model.scan(session) }
+        VStack(spacing: 8) {
+            if let progress = model.scanProgress {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Analyzing Context (\(Int(progress * 100))%)")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .foregroundStyle(Color.accentColor)
+
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+                        inspectorTab = .analysis
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Show progress")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else {
+                InteractiveActionButton(
+                    title: "Scan & Analyze Session Context",
+                    icon: "sparkles",
+                    tintColor: .accentColor,
+                    isDisabled: severity < .warning
+                ) {
+                    Task { await model.scan(session) }
+                }
+            }
         }
     }
 
@@ -735,22 +765,44 @@ private struct SessionDetailModal: View {
         if let report = model.scanReport, report.sourcePath == session.rolloutPath {
             ScanSummary(report: report)
 
-            if model.handoffPhase != .idle && model.handoffPhase != .ready {
-                HandoffProgressCard(
-                    phase: model.handoffPhase,
-                    current: model.handoffCurrent,
-                    total: model.handoffTotal
-                )
-            } else {
-                InteractiveActionButton(
-                    title: "Build & Verify Handoff Document",
-                    icon: "doc.badge.gearshape",
-                    tintColor: .accentColor
-                ) {
-                    Task { await model.generateHandoff(for: session) }
+            VStack(spacing: 8) {
+                if model.handoffPhase != .idle && model.handoffPhase != .ready {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("\(model.handoffPhase.rawValue)...")
+                            .font(.headline)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .foregroundStyle(Color.accentColor)
+
+                    Button {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+                            inspectorTab = .handoff
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Show Handoff Studio")
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else {
+                    InteractiveActionButton(
+                        title: "Build & Verify Handoff Document",
+                        icon: "doc.badge.gearshape",
+                        tintColor: .accentColor
+                    ) {
+                        Task { await model.generateHandoff(for: session) }
+                    }
                 }
             }
-        } else {
+        } else if model.scanProgress == nil {
             ContentUnavailableView(
                 "No Context Scan Yet",
                 systemImage: "doc.text.magnifyingglass",
