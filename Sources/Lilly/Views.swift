@@ -764,7 +764,7 @@ private struct SessionDetailModal: View {
     private var handoffTabContent: some View {
         if model.handoffPhase == .ready, !model.handoffMarkdown.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Button {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
                             isHandoffExpanded.toggle()
@@ -807,7 +807,7 @@ private struct SessionDetailModal: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Button {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
                             isGoalExpanded.toggle()
@@ -1533,26 +1533,26 @@ private struct InteractiveActionButton: View {
 
 private struct LillyInfoTooltipButton: View {
     let text: String
-    @State private var isPresented = false
+    @State private var isHovered = false
 
     var body: some View {
-        Button {
-            isPresented.toggle()
-        } label: {
-            Image(systemName: "info.circle")
-                .font(.caption)
-                .foregroundStyle(isPresented ? Color.accentColor : Color.secondary)
-                .padding(2)
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isPresented, arrowEdge: .top) {
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .padding(12)
-                .frame(width: 260)
-        }
-        .help(text)
+        Image(systemName: "info.circle.fill")
+            .font(.subheadline)
+            .foregroundStyle(isHovered ? Color.accentColor : Color.secondary.opacity(0.5))
+            .scaleEffect(isHovered ? 1.15 : 1.0)
+            .padding(.horizontal, 1)
+            .popover(isPresented: $isHovered, arrowEdge: .top) {
+                Text(text)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(12)
+                    .frame(width: 260)
+            }
+            .onHover { hovering in
+                withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) {
+                    isHovered = hovering
+                }
+            }
     }
 }
 
