@@ -617,6 +617,7 @@ private struct SessionDetailModal: View {
                 }
                 .padding(20)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(width: 740, height: 750)
         .background(.background)
@@ -797,6 +798,7 @@ private struct SessionDetailModal: View {
                         .font(.body.monospaced())
                         .frame(minHeight: 220, maxHeight: 340)
                         .padding(6)
+                        .scrollBounceBehavior(.basedOnSize)
                         .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -808,6 +810,7 @@ private struct SessionDetailModal: View {
                 TextEditor(text: $model.currentTask)
                     .frame(minHeight: 70)
                     .padding(6)
+                    .scrollBounceBehavior(.basedOnSize)
                     .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
 
