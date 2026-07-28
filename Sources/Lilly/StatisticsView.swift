@@ -478,16 +478,24 @@ private struct StatisticPanel<Content: View>: View {
 }
 
 private struct Signal: View {
+    @Environment(\.colorScheme) private var colorScheme
     let title, value, detail: String
     let color: Color
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
-            Text(detail).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+            Text(detail).font(.caption2).foregroundStyle(.secondary.opacity(0.78)).lineLimit(1)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.075), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .background(
+            color.opacity(colorScheme == .dark ? 0.18 : 0.12),
+            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(color.opacity(colorScheme == .dark ? 0.30 : 0.22), lineWidth: 0.75)
+        }
     }
 }
 
