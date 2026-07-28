@@ -52,19 +52,10 @@ private struct SessionDashboard: View {
 
                 Spacer()
 
-                // Settings Button (⌘,)
-                Button {
+                // Settings Button with interactive hover rotation (⌘,)
+                SettingsIconButton {
                     openSettings()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(6)
-                        .background(.quaternary.opacity(0.5), in: Circle())
                 }
-                .buttonStyle(.plain)
-                .help("Settings (⌘,)")
-                .accessibilityLabel("Settings")
             }
 
             // Attention Hero Banner if critical sessions exist
@@ -283,22 +274,10 @@ private struct AttentionHeroBanner: View {
 
             Spacer(minLength: 10)
 
-            Button {
+            AttentionHeroActionButton {
                 model.selectedSessionID = session.id
                 Task { await model.scan(session) }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "sparkles")
-                    Text("Prepare Handoff")
-                }
-                .font(.caption.weight(.bold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color.orange, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .foregroundStyle(.white)
             }
-            .buttonStyle(.plain)
-            .shadow(color: Color.orange.opacity(0.25), radius: 3, y: 1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -715,20 +694,14 @@ private struct SessionDetail: View {
         }
 
         // Prepare Handoff Action CTA
-        Button {
+        InteractiveActionButton(
+            title: "Scan & Analyze Session Context",
+            icon: "sparkles",
+            tintColor: .accentColor,
+            isDisabled: severity < .warning || model.scanProgress != nil
+        ) {
             Task { await model.scan(session) }
-        } label: {
-            HStack {
-                Image(systemName: "sparkles")
-                Text("Scan & Analyze Session Context")
-                    .font(.headline)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .disabled(severity < .warning || model.scanProgress != nil)
     }
 
     // MARK: Analysis Tab
@@ -755,17 +728,13 @@ private struct SessionDetail: View {
                     total: model.handoffTotal
                 )
             } else {
-                Button {
+                InteractiveActionButton(
+                    title: "Build & Verify Handoff Document",
+                    icon: "doc.badge.gearshape",
+                    tintColor: .accentColor
+                ) {
                     Task { await model.generateHandoff(for: session) }
-                } label: {
-                    HStack {
-                        Image(systemName: "doc.badge.gearshape")
-                        Text("Build & Verify Handoff Document")
-                    }
-                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
             }
         } else {
             ContentUnavailableView(
@@ -812,20 +781,13 @@ private struct SessionDetail: View {
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator))
 
                 if model.rolloverPhase == .idle {
-                    Button {
+                    InteractiveActionButton(
+                        title: "Create New Clean Codex Session",
+                        icon: "plus.square.on.square",
+                        tintColor: .green
+                    ) {
                         Task { await model.createNewSession(from: session) }
-                    } label: {
-                        HStack {
-                            Image(systemName: "plus.square.on.square")
-                            Text("Create New Clean Codex Session")
-                                .font(.headline)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                    .controlSize(.large)
                 } else if model.rolloverPhase != .ready {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -849,18 +811,14 @@ private struct SessionDetail: View {
                     .font(.callout.monospaced())
                     .textSelection(.enabled)
 
-                Button {
+                InteractiveActionButton(
+                    title: "Open in Codex App",
+                    icon: "arrow.up.forward.app",
+                    tintColor: .accentColor
+                ) {
                     guard let url = URL(string: "codex://threads/\(receipt.newThreadID)") else { return }
                     NSWorkspace.shared.open(url)
-                } label: {
-                    HStack {
-                        Image(systemName: "arrow.up.forward.app")
-                        Text("Open in Codex App")
-                    }
-                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
 
                 Label("Original session is safely untouched.", systemImage: "lock.shield")
                     .font(.caption)
@@ -1413,3 +1371,103 @@ struct SettingsView: View {
         Task { await model.setCodexHome(url.path) }
     }
 }
+
+// MARK: - Interactive Button Styles & Micro-Animations
+
+struct LillyPressableButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.9 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+private struct SettingsIconButton: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .rotationEffect(.degrees(isHovered ? 45 : 0))
+                .padding(6)
+                .background(isHovered ? Color.secondary.opacity(0.18) : Color.secondary.opacity(0.08), in: Circle())
+                .scaleEffect(isHovered ? 1.08 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+                isHovered = hovering
+            }
+        }
+        .help("Settings (⌘,)")
+        .accessibilityLabel("Settings")
+    }
+}
+
+private struct AttentionHeroActionButton: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .rotationEffect(.degrees(isHovered ? 15 : 0))
+                Text("Prepare Handoff")
+            }
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(isHovered ? Color.orange.opacity(0.9) : Color.orange, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .foregroundStyle(.white)
+            .scaleEffect(isHovered ? 1.03 : 1.0)
+            .shadow(color: Color.orange.opacity(isHovered ? 0.45 : 0.25), radius: isHovered ? 6 : 3, y: isHovered ? 2 : 1)
+        }
+        .buttonStyle(LillyPressableButtonStyle())
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+private struct InteractiveActionButton: View {
+    let title: String
+    let icon: String
+    var tintColor: Color = .accentColor
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.callout.weight(.semibold))
+                    .offset(x: isHovered && !isDisabled ? 2 : 0)
+                Text(title)
+                    .font(.headline)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(isDisabled ? Color.secondary.opacity(0.15) : (isHovered ? tintColor.opacity(0.9) : tintColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .foregroundStyle(isDisabled ? Color.secondary : Color.white)
+            .scaleEffect(isHovered && !isDisabled ? 1.01 : 1.0)
+            .shadow(color: isDisabled ? Color.clear : tintColor.opacity(isHovered ? 0.35 : 0.15), radius: isHovered ? 5 : 2, y: isHovered ? 2 : 1)
+        }
+        .buttonStyle(LillyPressableButtonStyle())
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
