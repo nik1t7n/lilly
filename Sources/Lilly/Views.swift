@@ -90,11 +90,11 @@ private struct SessionDashboard: View {
                         .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(.separator.opacity(0.3), lineWidth: 0.5)
                 }
 
@@ -163,10 +163,10 @@ private struct SessionDashboard: View {
                     }
                 }
             }
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .stroke(.separator.opacity(0.4), lineWidth: 0.5)
             }
 
@@ -281,9 +281,9 @@ private struct AttentionHeroBanner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(Color.orange.opacity(0.25), lineWidth: 1)
         }
     }
@@ -344,9 +344,9 @@ private struct SessionCardRow: View {
                         .font(.caption2.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.secondary.opacity(0.12), in: Capsule())
                         .foregroundStyle(.secondary)
 
                     if !session.preview.isEmpty && session.preview.lowercased() != session.title.lowercased() {
@@ -423,12 +423,12 @@ private struct SessionCardRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(rowBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(rowBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(isSelected ? Color.accentColor.opacity(0.65) : .clear, lineWidth: 1.5)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .onHover { isHovering = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .animation(.easeOut(duration: 0.12), value: isSelected)
@@ -507,9 +507,9 @@ private struct SessionMonitoringHeader: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
@@ -670,9 +670,9 @@ private struct SessionDetail: View {
                 .frame(height: 150)
             }
             .padding(14)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .stroke(.separator.opacity(0.4), lineWidth: 0.5)
             }
         }
@@ -973,9 +973,9 @@ private struct SessionHealthSummary: View {
             }
         }
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
@@ -1050,9 +1050,9 @@ private struct ScanSummary: View {
             }
         }
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
@@ -1178,9 +1178,9 @@ private struct HandoffProgressCard: View {
             }
         }
         .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(.separator.opacity(0.4), lineWidth: 0.5)
         }
     }
@@ -1422,7 +1422,7 @@ private struct AttentionHeroActionButton: View {
             .font(.caption.weight(.bold))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(isHovered ? Color.orange.opacity(0.9) : Color.orange, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(isHovered ? Color.orange.opacity(0.9) : Color.orange, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .foregroundStyle(.white)
             .scaleEffect(isHovered ? 1.03 : 1.0)
             .shadow(color: Color.orange.opacity(isHovered ? 0.45 : 0.25), radius: isHovered ? 6 : 3, y: isHovered ? 2 : 1)
@@ -1456,7 +1456,7 @@ private struct InteractiveActionButton: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
-            .background(isDisabled ? Color.secondary.opacity(0.15) : (isHovered ? tintColor.opacity(0.9) : tintColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(isDisabled ? Color.secondary.opacity(0.15) : (isHovered ? tintColor.opacity(0.9) : tintColor), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .foregroundStyle(isDisabled ? Color.secondary : Color.white)
             .scaleEffect(isHovered && !isDisabled ? 1.01 : 1.0)
             .shadow(color: isDisabled ? Color.clear : tintColor.opacity(isHovered ? 0.35 : 0.15), radius: isHovered ? 5 : 2, y: isHovered ? 2 : 1)
