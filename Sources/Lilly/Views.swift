@@ -9,19 +9,20 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView()
                 .navigationTitle("Lilly")
-                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } content: {
             SessionDashboard()
                 .navigationTitle("Codex Sessions")
-                .navigationSplitViewColumnWidth(min: 580, ideal: 660, max: 800)
+                .navigationSplitViewColumnWidth(min: 540, ideal: 620, max: 800)
         } detail: {
             if let session = model.selectedSession {
                 SessionDetail(session: session)
-                    .navigationSplitViewColumnWidth(min: 400, ideal: 500, max: 640)
+                    .navigationSplitViewColumnWidth(min: 360, ideal: 440, max: 600)
             } else {
                 EmptySessionInspectorView()
             }
         }
+        .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 1100, minHeight: 680)
     }
 }
@@ -193,7 +194,8 @@ private struct SessionDashboard: View {
                         Text(proj).tag(proj)
                     }
                 }
-                .frame(maxWidth: 160)
+                .labelsHidden()
+                .frame(maxWidth: 140)
                 .accessibilityLabel("Project filter")
 
                 // Sort Dropdown Filter
@@ -655,6 +657,7 @@ private struct SessionDetail: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
             }
             .padding(16)
             .background(.regularMaterial)
