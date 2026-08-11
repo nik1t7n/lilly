@@ -9,7 +9,7 @@ let package = Package(
         .executable(name: "Lilly", targets: ["Lilly"])
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.2")
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.5")
     ],
     targets: [
         .systemLibrary(name: "CSQLite"),
